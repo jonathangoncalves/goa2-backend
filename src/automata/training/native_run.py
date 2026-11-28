@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import multiprocessing
 import os
+import pickle
 import sys
 import tempfile
-from contextlib import suppress
+import traceback
+from collections.abc import Generator
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import NoReturn
 
@@ -16,7 +21,9 @@ from automata.training.io import atomic_write_bytes, fsync_directory
 from automata.training.native_gen1 import load_current_gen1_parent_artifact
 from automata.training.native_generation import (
     NativeGenerationConfig,
+    NativeGenerationGame,
     NativeGenerationOutput,
+    NativeGenerationResult,
     generate_native_game,
 )
 from automata.training.native_indexed_dataset import (
@@ -233,10 +240,99 @@ def _raise_original_with_status_failure(
     raise original.with_traceback(traceback) from status_error
 
 
-def run_native_one(manifest: NativeRunManifest) -> NativeRunResult:
-    """Execute one finite native run into a new root; failures are persisted and raised."""
+_GenerationJob = tuple[
+    NativeGenerationGame, NativeGenerationConfig, NativeGenerationOutput, Path | None
+]
+
+
+def _single_threaded_worker() -> None:
+    # One game per process: keep each worker on one core.
+    with suppress(ImportError):
+        import torch
+
+        torch.set_num_threads(1)
+
+
+def _generate_job(job: _GenerationJob) -> NativeGenerationResult:
+    game, config, output, parent_artifact_path = job
+    return generate_native_game(
+        game,
+        config,
+        output,
+        parent_artifact_path=parent_artifact_path,
+    )
+
+
+def _generate_job_in_worker(job: _GenerationJob) -> NativeGenerationResult:
+    """Run one job in a worker; errors that cannot cross processes become RuntimeError."""
+    try:
+        return _generate_job(job)
+    except Exception as exc:
+        try:
+            pickle.loads(pickle.dumps(exc))
+        except Exception:
+            # e.g. SearchProgressionError needs two constructor arguments, so
+            # the pool cannot rebuild it and would report a broken pool instead.
+            raise RuntimeError(f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}") from None
+        raise
+
+
+def _planned_game_results(
+    manifest: NativeRunManifest,
+    generation_config: NativeGenerationConfig,
+    root: Path,
+    workers: int,
+) -> Generator[NativeGenerationResult, None, None]:
+    """Yield each planned game's result in plan order.
+
+    Every game writes only its own source and receipt, and its seeds derive
+    from the world seed, so playing them in parallel yields the same products
+    as playing them one by one. With ``workers > 1``, games after a failing
+    one may already have been played: their files stay as partial products.
+    """
+    jobs: list[_GenerationJob] = [
+        (
+            planned.game,
+            generation_config,
+            NativeGenerationOutput(
+                source_root=root,
+                logical_name=planned.source_logical_name,
+                completion_receipt_path=root / planned.completion_relative_path,
+            ),
+            manifest.authorities.parent_artifact_path,
+        )
+        for planned in manifest.planned_games
+    ]
+    if workers == 1:
+        for job in jobs:
+            yield _generate_job(job)
+        return
+    # ponytail: fork shares the parent's loaded modules and test patches; it
+    # assumes no CUDA context and no busy thread pool exist before generation.
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=multiprocessing.get_context("fork"),
+        initializer=_single_threaded_worker,
+    ) as pool:
+        futures = [pool.submit(_generate_job_in_worker, job) for job in jobs]
+        try:
+            for future in futures:
+                yield future.result()
+        finally:
+            for future in futures:
+                future.cancel()
+
+
+def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRunResult:
+    """Execute one finite native run into a new root; failures are persisted and raised.
+
+    ``workers`` plays that many planned games at once, one per process. It is
+    an execution choice, not part of the manifest: the products are the same.
+    """
     if not isinstance(manifest, NativeRunManifest):
         raise TypeError("manifest must be a NativeRunManifest")
+    if type(workers) is not int or workers < 1:
+        raise ValueError("workers must be a positive integer")
     validated = NativeRunManifest.model_validate(manifest.model_dump(mode="python"), strict=True)
     generation_config, loaded_parent = _preflight(validated)
     root = validated.authorities.output_root
@@ -296,29 +392,11 @@ def run_native_one(manifest: NativeRunManifest) -> NativeRunResult:
             optimizer_steps_completed=0,
         )
         write_running()
-        for planned in validated.planned_games:
-            attempted.append(planned.expected_game_id)
-            progress = NativeRunProgress(
-                phase="GENERATING",
-                attempted_game_ids=tuple(attempted),
-                uncertified_game_ids=tuple(uncertified),
-                completed_game_ids=tuple(completed),
-                optimizer_steps_completed=0,
-            )
-            write_running()
-            receipt_path = root / planned.completion_relative_path
-            result = generate_native_game(
-                planned.game,
-                generation_config,
-                NativeGenerationOutput(
-                    source_root=root,
-                    logical_name=planned.source_logical_name,
-                    completion_receipt_path=receipt_path,
-                ),
-                parent_artifact_path=validated.authorities.parent_artifact_path,
-            )
-            if not result.completed or result.completion_receipt is None:
-                uncertified.append(planned.expected_game_id)
+        with closing(
+            _planned_game_results(validated, generation_config, root, workers)
+        ) as planned_results:
+            for planned in validated.planned_games:
+                attempted.append(planned.expected_game_id)
                 progress = NativeRunProgress(
                     phase="GENERATING",
                     attempted_game_ids=tuple(attempted),
@@ -327,21 +405,46 @@ def run_native_one(manifest: NativeRunManifest) -> NativeRunResult:
                     optimizer_steps_completed=0,
                 )
                 write_running()
-                raise RuntimeError(
-                    f"planned native game returned without decisive certification: "
-                    f"{planned.expected_game_id}"
-                )
-            source_path = root / planned.source_logical_name
-            if (
-                result.game.game_id != planned.expected_game_id
-                or result.completion_receipt.game != result.game
-                or result.completion_receipt.logical_name != planned.source_logical_name
-                or result.completion_receipt.reason != "game_over"
-                or result.completion_receipt.row_count <= 0
-                or not source_path.is_file()
-                or not receipt_path.is_file()
-            ):
-                uncertified.append(planned.expected_game_id)
+                receipt_path = root / planned.completion_relative_path
+                result = next(planned_results)
+                if not result.completed or result.completion_receipt is None:
+                    uncertified.append(planned.expected_game_id)
+                    progress = NativeRunProgress(
+                        phase="GENERATING",
+                        attempted_game_ids=tuple(attempted),
+                        uncertified_game_ids=tuple(uncertified),
+                        completed_game_ids=tuple(completed),
+                        optimizer_steps_completed=0,
+                    )
+                    write_running()
+                    raise RuntimeError(
+                        f"planned native game returned without decisive certification: "
+                        f"{planned.expected_game_id}"
+                    )
+                source_path = root / planned.source_logical_name
+                if (
+                    result.game.game_id != planned.expected_game_id
+                    or result.completion_receipt.game != result.game
+                    or result.completion_receipt.logical_name != planned.source_logical_name
+                    or result.completion_receipt.reason != "game_over"
+                    or result.completion_receipt.row_count <= 0
+                    or not source_path.is_file()
+                    or not receipt_path.is_file()
+                ):
+                    uncertified.append(planned.expected_game_id)
+                    progress = NativeRunProgress(
+                        phase="GENERATING",
+                        attempted_game_ids=tuple(attempted),
+                        uncertified_game_ids=tuple(uncertified),
+                        completed_game_ids=tuple(completed),
+                        optimizer_steps_completed=0,
+                    )
+                    write_running()
+                    raise ValueError(
+                        "native generation result does not match its planned authority"
+                    )
+                completed.append(planned.expected_game_id)
+                sidecars.append(receipt_path)
                 progress = NativeRunProgress(
                     phase="GENERATING",
                     attempted_game_ids=tuple(attempted),
@@ -350,17 +453,6 @@ def run_native_one(manifest: NativeRunManifest) -> NativeRunResult:
                     optimizer_steps_completed=0,
                 )
                 write_running()
-                raise ValueError("native generation result does not match its planned authority")
-            completed.append(planned.expected_game_id)
-            sidecars.append(receipt_path)
-            progress = NativeRunProgress(
-                phase="GENERATING",
-                attempted_game_ids=tuple(attempted),
-                uncertified_game_ids=tuple(uncertified),
-                completed_game_ids=tuple(completed),
-                optimizer_steps_completed=0,
-            )
-            write_running()
 
         progress = NativeRunProgress(
             phase="INDEXING",

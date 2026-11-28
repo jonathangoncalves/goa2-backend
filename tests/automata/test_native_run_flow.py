@@ -305,3 +305,23 @@ def test_marker_failure_preserves_competing_file_after_publication_race(
     assert load_native_run_result(root / "result.json").status == "FAILED"
     with pytest.raises((RuntimeError, ValueError)):
         load_completed_native_run(root)
+
+
+def test_parallel_generation_publishes_the_same_games_as_serial(
+    tmp_path: Path, terminal_game: None
+) -> None:
+    config = _config()
+    published: dict[int, dict[str, bytes]] = {}
+    for workers in (1, 2):
+        root = tmp_path / f"workers-{workers}"
+        manifest = create_native_run_manifest(
+            config, NativeRunAuthorities(output_root=root, parent_artifact_path=None)
+        )
+        assert run_native_one(manifest, workers=workers).status == "SUCCEEDED"
+        published[workers] = {
+            path.relative_to(root).as_posix(): path.read_bytes()
+            for folder in ("games", "receipts/games")
+            for path in sorted((root / folder).iterdir())
+        }
+    assert published[1] == published[2]
+    assert len(published[1]) == 2 * len(config.games)

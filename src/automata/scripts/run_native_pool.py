@@ -97,6 +97,11 @@ def main() -> None:
     parser.add_argument("--optimizer-steps", type=int, default=50)
     parser.add_argument("--games-per-step", type=int, default=8)
     parser.add_argument("--namespace", default="pool-bootstrap-v1")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="fail the whole run when one game does not finish (default: skip that game)",
+    )
     args = parser.parse_args()
 
     split = NativeSplitConfig(
@@ -153,6 +158,7 @@ def main() -> None:
         games_per_step=min(args.games_per_step, args.train_games),
         sampling_seeds=tuple(range(1, args.optimizer_steps + 1)),
         index_chunk_size=64,
+        allow_uncertified_games=not args.strict,
     )
     manifest = create_native_run_manifest(
         config,
@@ -169,7 +175,11 @@ def main() -> None:
         )
     started = time.perf_counter()
     result = run_native_one(manifest, workers=args.workers)
-    print(f"{result.status} in {(time.perf_counter() - started) / 60:.1f} min -> {args.out}")
+    skipped = len(result.progress.uncertified_game_ids)
+    print(
+        f"{result.status} in {(time.perf_counter() - started) / 60:.1f} min, "
+        f"{skipped} game(s) skipped -> {args.out}"
+    )
 
 
 if __name__ == "__main__":

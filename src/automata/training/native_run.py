@@ -49,6 +49,8 @@ from automata.training.native_run_contracts import (
     NativeRunResult,
     NativeRunTrainingStep,
     NativeTrainingStepRecord,
+    certified_planned_games,
+    certified_split_ledger,
     load_native_run_manifest,
 )
 from automata.training.native_trainer import (
@@ -282,8 +284,8 @@ def _planned_game_results(
     generation_config: NativeGenerationConfig,
     root: Path,
     workers: int,
-) -> Generator[NativeGenerationResult, None, None]:
-    """Yield each planned game's result in plan order.
+) -> Generator[NativeGenerationResult | Exception, None, None]:
+    """Yield each planned game's result, or the error it raised, in plan order.
 
     Every game writes only its own source and receipt, and its seeds derive
     from the world seed, so playing them in parallel yields the same products
@@ -305,7 +307,10 @@ def _planned_game_results(
     ]
     if workers == 1:
         for job in jobs:
-            yield _generate_job(job)
+            try:
+                yield _generate_job(job)
+            except Exception as exc:
+                yield exc
         return
     # ponytail: fork shares the parent's loaded modules and test patches; it
     # assumes no CUDA context and no busy thread pool exist before generation.
@@ -317,10 +322,20 @@ def _planned_game_results(
         futures = [pool.submit(_generate_job_in_worker, job) for job in jobs]
         try:
             for future in futures:
-                yield future.result()
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    yield exc
+                else:
+                    yield result
         finally:
             for future in futures:
                 future.cancel()
+
+
+def _skip_game(game_id: str, uncertified: list[str], reason: object) -> None:
+    uncertified.append(game_id)
+    print(f"native run: skipping uncertified game {game_id}: {reason}", file=sys.stderr, flush=True)
 
 
 def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRunResult:
@@ -407,7 +422,15 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
                 write_running()
                 receipt_path = root / planned.completion_relative_path
                 result = next(planned_results)
+                if isinstance(result, Exception):
+                    if not validated.config.allow_uncertified_games:
+                        raise result
+                    _skip_game(planned.expected_game_id, uncertified, result)
+                    continue
                 if not result.completed or result.completion_receipt is None:
+                    if validated.config.allow_uncertified_games:
+                        _skip_game(planned.expected_game_id, uncertified, result.outcome.reason)
+                        continue
                     uncertified.append(planned.expected_game_id)
                     progress = NativeRunProgress(
                         phase="GENERATING",
@@ -454,9 +477,17 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
                 )
                 write_running()
 
+        certified = certified_planned_games(validated, tuple(uncertified))
+        certified_train = sum(item.split == "train" for item in certified)
+        if certified_train < validated.config.games_per_step or certified_train == len(certified):
+            raise ValueError(
+                f"too few certified games to train and validate: {certified_train} train, "
+                f"{len(certified) - certified_train} validation, {len(uncertified)} skipped"
+            )
         progress = NativeRunProgress(
             phase="INDEXING",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=0,
         )
@@ -493,7 +524,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
             completion_receipts=(completion,),
         )
         expected_validation_ids = tuple(
-            item.expected_game_id for item in validated.planned_games if item.split == "validation"
+            item.expected_game_id for item in certified if item.split == "validation"
         )
         if tuple(item.game.game_id for item in validation_ledger.games) != (
             expected_validation_ids
@@ -505,6 +536,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="REPLAY",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=0,
         )
@@ -519,13 +551,13 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         )
         catalog = load_native_replay_catalog(catalog_path)
         expected_train_ids = tuple(
-            item.expected_game_id for item in validated.planned_games if item.split == "train"
+            item.expected_game_id for item in certified if item.split == "train"
         )
         if (
-            catalog.split_ledger != validated.planned_split_ledger
+            catalog.split_ledger != certified_split_ledger(validated, certified)
             or len(catalog.generations) != 1
             or catalog.generations[0].all_game_ids
-            != tuple(item.expected_game_id for item in validated.planned_games)
+            != tuple(item.expected_game_id for item in certified)
             or catalog.generations[0].replay_game_ids != expected_train_ids
             or tuple(item.game.game_id for item in catalog.games) != expected_train_ids
             or any(item.game.game_id in expected_validation_ids for item in catalog.games)
@@ -570,6 +602,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="INITIAL_VALIDATION",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=0,
         )
@@ -585,6 +618,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="TRAINING",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=0,
         )
@@ -607,6 +641,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
             progress = NativeRunProgress(
                 phase="TRAINING",
                 attempted_game_ids=tuple(attempted),
+                uncertified_game_ids=tuple(uncertified),
                 completed_game_ids=tuple(completed),
                 optimizer_steps_completed=len(progress_steps),
                 training_steps=tuple(progress_steps),
@@ -618,6 +653,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="FINAL_VALIDATION",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=len(progress_steps),
             training_steps=tuple(progress_steps),
@@ -634,6 +670,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="EXPORTING",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=len(progress_steps),
             training_steps=tuple(progress_steps),
@@ -655,6 +692,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="VERIFYING",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=len(progress_steps),
             training_steps=tuple(progress_steps),
@@ -709,6 +747,7 @@ def run_native_one(manifest: NativeRunManifest, *, workers: int = 1) -> NativeRu
         progress = NativeRunProgress(
             phase="COMPLETE",
             attempted_game_ids=tuple(attempted),
+            uncertified_game_ids=tuple(uncertified),
             completed_game_ids=tuple(completed),
             optimizer_steps_completed=len(progress_steps),
             training_steps=tuple(progress_steps),

@@ -207,6 +207,10 @@ class NativeRunConfig(_CanonicalModel):
     games_per_step: StrictInt = Field(gt=0)
     sampling_seeds: tuple[StrictInt, ...]
     index_chunk_size: StrictInt = Field(gt=0)
+    # Opt-in: a planned game that ends without certification (censored, empty
+    # or raising) is recorded as uncertified and the run goes on with the rest,
+    # instead of failing. Long team games make one bad game too costly.
+    allow_uncertified_games: bool = False
 
     @field_validator("schema_version", mode="before")
     @classmethod
@@ -391,6 +395,27 @@ class NativeRunManifest(_CanonicalModel):
         if parent_mode != (authorities.parent_artifact_path is not None):
             raise ValueError("parent artifact path must exist exactly for GEN1_PARENT mode")
         return self
+
+
+def certified_planned_games(
+    manifest: NativeRunManifest, uncertified_game_ids: tuple[str, ...]
+) -> tuple[NativePlannedGame, ...]:
+    """Planned games minus the ones recorded as uncertified, in plan order."""
+    skipped = set(uncertified_game_ids)
+    return tuple(item for item in manifest.planned_games if item.expected_game_id not in skipped)
+
+
+def certified_split_ledger(
+    manifest: NativeRunManifest, certified: tuple[NativePlannedGame, ...]
+) -> NativeSeedSplitLedger:
+    """The split ledger a run's replay catalog holds: seeds of certified games only.
+
+    Equals ``manifest.planned_split_ledger`` when every planned game certified.
+    """
+    return extend_native_split_ledger(
+        create_native_split_ledger(manifest.config.split_config),
+        (item.game.world_seed for item in certified),
+    )
 
 
 def _derive_plan(
@@ -689,14 +714,16 @@ def _validate_completed_relationships(manifest: NativeRunManifest, result: Nativ
         raise ValueError("native run is not succeeded")
     products = result.products
     planned_ids = tuple(item.expected_game_id for item in manifest.planned_games)
+    certified = certified_planned_games(manifest, result.progress.uncertified_game_ids)
+    certified_ids = tuple(item.expected_game_id for item in certified)
     if (
         result.manifest_digest != manifest.digest
         or result.config_digest != config.digest
         or result.progress.phase != "COMPLETE"
         or result.progress.attempted_game_ids != planned_ids
-        or result.progress.completed_game_ids != planned_ids
-        or result.progress.uncertified_game_ids
-        or products.generated_game_ids != planned_ids
+        or result.progress.completed_game_ids != certified_ids
+        or (result.progress.uncertified_game_ids and not config.allow_uncertified_games)
+        or products.generated_game_ids != certified_ids
         or result.progress.optimizer_steps_completed != config.optimizer_steps
         or result.progress.training_steps != products.training_steps
         or len(products.training_steps) != config.optimizer_steps
@@ -710,7 +737,7 @@ def _validate_completed_relationships(manifest: NativeRunManifest, result: Nativ
     if products.parent_training_exposure != expected_exposure:
         raise ValueError("completed native run parent exposure label is invalid")
     validation_ids = tuple(
-        item.expected_game_id for item in manifest.planned_games if item.split == "validation"
+        item.expected_game_id for item in certified if item.split == "validation"
     )
     if (
         products.initial_validation.game_ids != validation_ids
@@ -720,7 +747,7 @@ def _validate_completed_relationships(manifest: NativeRunManifest, result: Nativ
         != (products.completion_receipt_digest,)
     ):
         raise ValueError("completed native run validation authorities differ from products")
-    train_ids = {item.expected_game_id for item in manifest.planned_games if item.split == "train"}
+    train_ids = {item.expected_game_id for item in certified if item.split == "train"}
     for index, step in enumerate(products.training_steps):
         if (
             step.sampling_seed != config.sampling_seeds[index]
@@ -816,7 +843,10 @@ def _validate_completed_physical_products(
         or source.digest != products.source_receipt_digest
         or dataset.digest != products.dataset_digest
         or catalog.digest != products.catalog_digest
-        or catalog.split_ledger != manifest.planned_split_ledger
+        or catalog.split_ledger
+        != certified_split_ledger(
+            manifest, certified_planned_games(manifest, result.progress.uncertified_game_ids)
+        )
         or ledger != derived_ledger
         or ledger.digest != products.validation_ledger_digest
         or artifact.manifest.model_digest != products.artifact_model_digest

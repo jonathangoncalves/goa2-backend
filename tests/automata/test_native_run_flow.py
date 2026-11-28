@@ -325,3 +325,44 @@ def test_parallel_generation_publishes_the_same_games_as_serial(
         }
     assert published[1] == published[2]
     assert len(published[1]) == 2 * len(config.games)
+
+
+def test_allowed_uncertified_game_is_skipped_and_the_run_still_completes(
+    tmp_path: Path, terminal_game: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_setup = GameSetup.create_game
+    setups = []
+
+    def only_the_last_game_is_censored(*args, **kwargs):
+        state = original_setup(*args, **kwargs)
+        setups.append(state)
+        if len(setups) < 3:
+            state.execution_stack.clear()
+            push_steps(
+                state,
+                [
+                    SelectStep(
+                        target_type=TargetType.NUMBER,
+                        number_options=[1, 2],
+                        prompt="One-input terminal fixture",
+                        override_player_id="hero_wasp",
+                    ),
+                    TriggerGameOverStep(individual_winner_id=HeroID("hero_wasp"), condition="TEST"),
+                ],
+            )
+        return state
+
+    monkeypatch.setattr(GameSetup, "create_game", staticmethod(only_the_last_game_is_censored))
+    root = tmp_path / "skipped"
+    config = _config(max_steps=2).model_copy(update={"allow_uncertified_games": True})
+    manifest = create_native_run_manifest(
+        config, NativeRunAuthorities(output_root=root, parent_artifact_path=None)
+    )
+    result = run_native_one(manifest)
+
+    first, second, third = manifest.planned_games
+    assert result.status == "SUCCEEDED" and result.products is not None
+    assert result.progress.uncertified_game_ids == (third.expected_game_id,)
+    assert result.products.generated_game_ids == (first.expected_game_id, second.expected_game_id)
+    assert not (root / third.source_logical_name).exists()
+    assert load_completed_native_run(root)[1] == result

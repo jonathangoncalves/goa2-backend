@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -23,8 +24,18 @@ from goa2.domain.models import (
 )
 from goa2.domain.models.effect import ActiveEffect
 from goa2.domain.models.marker import Marker, MarkerType
+from goa2.domain.tile import Tile
 from goa2.domain.time_control import GameClockState, TimeControlConfig
 from goa2.domain.types import BoardEntityID, HeroID, UnitID
+
+
+@cache
+def _validation_service() -> Any:
+    # Imported lazily: the engine's validation modules import this one.
+    from goa2.engine.validation import ValidationService
+
+    return ValidationService()
+
 
 logger = logging.getLogger(__name__)
 
@@ -188,9 +199,6 @@ class GameState(BaseModel):
     # Track heroes defeated in the current round (for coin-granting effects)
     heroes_defeated_this_round: list[HeroID] = Field(default_factory=list)
 
-    # Private field for cached validator (not serialized)
-    _validator: Any | None = None
-
     def record_public_revealed_card(self, hero_id: HeroID | str, card_id: str) -> None:
         """Idempotently retain a card identity that every player has seen."""
         record = PublicRevealedCard(hero_id=str(hero_id), card_id=str(card_id))
@@ -291,12 +299,8 @@ class GameState(BaseModel):
 
     @property
     def validator(self) -> Any:
-        """Lazy-loaded validation service."""
-        if self._validator is None:
-            from goa2.engine.validation import ValidationService
-
-            self._validator = ValidationService()
-        return self._validator
+        """The validation service (stateless, so one instance serves every state)."""
+        return _validation_service()
 
     def create_entity_id(self, prefix: str) -> str:
         """
@@ -489,18 +493,34 @@ class GameState(BaseModel):
         Synchronizes board.tiles.occupant_id based on entity_locations.
         This ensures that entity_locations is the Single Source of Truth for persistence.
         """
-        # 1. Clear existing occupancy on board tiles
-        for tile in self.board.tiles.values():
-            tile.occupant_id = None
-
-        # 2. Re-populate based on entity_locations
         from goa2.domain.types import BoardEntityID
 
-        for uid, location in self.entity_locations.items():
-            if location in self.board.tiles:
-                self.board.tiles[location].occupant_id = BoardEntityID(str(uid))
+        tiles = self.board.tiles
+        occupants = {
+            location: BoardEntityID(str(uid))
+            for uid, location in self.entity_locations.items()
+            if location in tiles
+        }
+        for location, tile in tiles.items():
+            self._set_tile_occupant(location, tile, occupants.get(location))
 
         return self
+
+    def _set_tile_occupant(self, location: Hex, tile: Tile, occupant: BoardEntityID | None) -> None:
+        """Write one tile's occupancy cache.
+
+        Search clones share Tile objects with the state they were cloned from
+        (``automata.runtime.clone``), so a board tile is replaced by a copy,
+        never changed in place. Virtual off-map tiles of ad-hoc boards are not
+        stored and keep the old in-place write.
+        """
+        if tile.occupant_id == occupant:
+            return
+        tiles = self.board.tiles
+        if tiles.get(location) is tile:
+            tiles[location] = tile.model_copy(update={"occupant_id": occupant})
+        else:
+            tile.occupant_id = occupant
 
     @property
     def is_game_over(self) -> bool:
@@ -758,10 +778,12 @@ class GameState(BaseModel):
         if old_hex:
             old_tile = self.board.get_tile(old_hex)
             if old_tile and old_tile.occupant_id and str(old_tile.occupant_id) == str(entity_id):
-                old_tile.occupant_id = None
+                self._set_tile_occupant(old_hex, old_tile, None)
 
         self.entity_locations[entity_id] = target_hex
-        target_tile.occupant_id = entity_id
+        # Re-read: clearing the old tile replaced it when old_hex == target_hex.
+        target_tile = self.board.tiles.get(target_hex, target_tile)
+        self._set_tile_occupant(target_hex, target_tile, entity_id)
 
     def remove_entity(self, entity_id: BoardEntityID):
         """
@@ -774,7 +796,7 @@ class GameState(BaseModel):
 
             tile = self.board.get_tile(loc)
             if tile and tile.occupant_id and str(tile.occupant_id) == str(entity_id):
-                tile.occupant_id = None
+                self._set_tile_occupant(loc, tile, None)
 
     def move_unit(self, unit_id: UnitID, target_hex: Hex):
         """Wrapper for place_entity."""

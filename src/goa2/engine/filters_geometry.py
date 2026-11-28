@@ -6,6 +6,7 @@ from pydantic import Field
 
 from goa2.domain.hex import Hex
 from goa2.domain.models import FilterType
+from goa2.domain.rules_version import ROLLING_STONE_SKIPS_DENIED_SPACES
 from goa2.domain.state import GameState
 from goa2.domain.types import BoardEntityID, UnitID
 
@@ -239,7 +240,7 @@ class StraightLinePathFilter(FilterCondition):
 
             if state.validator.is_obstacle_for_actor(
                 state, hex_pos, actor_id, context
-            ) and not state.validator.is_passable_token(state, hex_pos):
+            ) and not state.validator.is_passable_token(state, hex_pos, [str(origin_uid)]):
                 return False
 
         return True
@@ -429,8 +430,8 @@ class MaxEmptySpacesInLineFilter(FilterCondition):
 
     For "Move any number of spaces in a straight line, ignoring obstacles,
     without moving through more than N empty spaces." Only on-map empty interior
-    hexes (no terrain, no occupant) count toward the budget; obstacles passed
-    through do not. Start and destination hexes never count (line_to is
+    hexes count toward the budget; obstacles passed through do not, including
+    spaces that only count as obstacles for the mover (Spinning Blade). Start and destination hexes never count (line_to is
     origin-exclusive, and we drop the destination). Pair with
     StraightLinePathFilter(pass_through_obstacles=True), which already rejects
     off-map interiors.
@@ -466,8 +467,13 @@ class MaxEmptySpacesInLineFilter(FilterCondition):
         for hex_pos in path[:-1]:  # interior hexes only (destination dropped)
             if not state.board.is_on_map(hex_pos):
                 continue
-            tile = state.board.get_tile(hex_pos)
-            if not tile.is_obstacle:  # on-map empty floor consumes the budget
+            if state.rules_version >= ROLLING_STONE_SKIPS_DENIED_SPACES:
+                is_obstacle = state.validator.is_obstacle_for_actor(
+                    state, hex_pos, str(origin_uid), context
+                )
+            else:
+                is_obstacle = state.board.get_tile(hex_pos).is_obstacle
+            if not is_obstacle:  # on-map empty floor consumes the budget
                 empties += 1
         return empties <= self.max_empty
 
@@ -720,11 +726,11 @@ class CoMoverValidHexFilter(FilterCondition):
 
         if not self.ignore_path_obstacles:
             if not self._path_clear(
-                state, anchor_hex, candidate, str(partner_id), actor_id, context
+                state, anchor_hex, candidate, str(anchor_id), str(partner_id), actor_id, context
             ):
                 return False
             if not self._path_clear(
-                state, partner_hex, partner_dest, str(anchor_id), actor_id, context
+                state, partner_hex, partner_dest, str(partner_id), str(anchor_id), actor_id, context
             ):
                 return False
 
@@ -759,6 +765,7 @@ class CoMoverValidHexFilter(FilterCondition):
         state: GameState,
         start: Hex,
         end: Hex,
+        moved_id: str,
         excluded_unit_id: str,
         actor_id: str | None,
         context: dict,
@@ -777,7 +784,7 @@ class CoMoverValidHexFilter(FilterCondition):
                 continue
             if state.validator.is_obstacle_for_actor(
                 state, hex_pos, actor_id, context
-            ) and not state.validator.is_passable_token(state, hex_pos):
+            ) and not state.validator.is_passable_token(state, hex_pos, [moved_id]):
                 return False
         return True
 

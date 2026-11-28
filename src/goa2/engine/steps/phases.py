@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from pydantic import Field
+
 from goa2.domain.events import GameEvent, GameEventType, _hex_dict
 from goa2.domain.models import ActionType, GamePhase, StepType
 from goa2.domain.models.effect import DurationType
@@ -24,8 +26,13 @@ ACTION_CONTEXT_KEYS = (
     "token_type_override",
     "skip_markers",
     "substitution_actor_id",
+    "repeated_action",
 )
 ACTION_CONTEXT_STACK_KEY = "action_context_stack"
+# Set while the passives after a repeat run, including actions they start: a
+# repeated action cannot be repeated, which is what keeps repeat-triggered passives
+# (Bullet Time re-performing Bounce) from chaining forever.
+REPEATED_ACTION_KEY = "repeated_action"
 
 
 def push_action_context(
@@ -347,6 +354,7 @@ class AdvanceTurnStep(GameStep):
     """
 
     type: StepType = StepType.ADVANCE_TURN
+    expire_effect_ids: list[str] = Field(default_factory=list)
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         from goa2.engine.phases import (
@@ -354,6 +362,8 @@ class AdvanceTurnStep(GameStep):
             record_position_snapshot,
             start_end_phase,
         )
+
+        EffectManager.remove_effects(state, self.expire_effect_ids)
 
         if state.turn < 4:
             state.turn += 1

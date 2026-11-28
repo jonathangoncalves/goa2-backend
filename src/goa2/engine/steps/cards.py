@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import Field, model_validator
 
@@ -32,16 +32,68 @@ from goa2.engine.filters_units import ExcludeIdentityFilter, ImmunityFilter, Uni
 from goa2.engine.stats import get_computed_stat
 from goa2.engine.steps.base import GameStep, StepResult
 
+if TYPE_CHECKING:
+    from goa2.engine.steps.selection import MultiSelectStep
+
 logger = logging.getLogger(__name__)
+
+
+def _fast_travel_has_safe_zone(state: GameState, hero_id: str) -> bool:
+    hero = state.get_hero(HeroID(hero_id))
+    team = getattr(hero, "team", None)
+    if not team:
+        return False
+    zone_ids = {
+        z for z in (state.board.get_zone_for_hex(loc) for loc in state.get_positions(hero_id)) if z
+    }
+    return any(rules.get_safe_zones_for_fast_travel(state, team, zid) for zid in zone_ids)
+
+
+def _clear_selection() -> MultiSelectStep:
+    from goa2.engine.steps.selection import MultiSelectStep
+
+    return MultiSelectStep(
+        min_selections=0,
+        max_selections=6,
+        filters=[
+            UnitTypeFilter(unit_type="TOKEN"),
+            RangeFilter(max_range=1),
+            ImmunityFilter(),
+        ],
+        output_key="clear_targets",
+        target_type=TargetType.UNIT_OR_TOKEN,
+        prompt="Select tokens to clear.",
+    )
+
+
+def _clear_steps(state: GameState, hero_id: str) -> list[GameStep]:
+    from goa2.engine.steps.markers import RemoveTokenStep
+    from goa2.engine.steps.utility import ForEachStep, LogMessageStep
+
+    # Gate on board presence, not the owner position: a multi-piece hero has
+    # no owner-level position, and the RangeFilter keys off the bound acting
+    # piece at execution.
+    if not state.has_board_presence(hero_id):
+        return [LogMessageStep(message=f"{hero_id} attempted clear but is not on board.")]
+    return [
+        _clear_selection(),
+        ForEachStep(
+            list_key="clear_targets",
+            item_key="target_id",
+            steps_template=[RemoveTokenStep(token_key="target_id")],
+        ),
+    ]
 
 
 class SetCardInitiativeStep(GameStep):
     """Hanu's Hurry Up!: set the printed Initiative of a target hero's unresolved
     current_turn_card to ``value`` (11), overriding only the BASE value so items
-    and other Initiative modifiers still stack via ``get_computed_stat``. Records
-    the original and schedules an end-of-turn restore (THIS_TURN DELAYED_TRIGGER)
-    so the printed value returns "once it is resolved or otherwise changes
-    state".
+    and other Initiative modifiers still stack via ``get_computed_stat``. The
+    override lasts until the card changes state (``Card.initiative_override``).
+
+    Games older than HURRY_UP_INITIATIVE_OVERRIDE overwrite the printed value
+    and restore it from an end-of-turn trigger sourced from the actor, which
+    Hanu's defeat cancels; replays of those games depend on that.
     """
 
     type: StepType = StepType.SET_CARD_INITIATIVE
@@ -63,24 +115,12 @@ class SetCardInitiativeStep(GameStep):
         if card.state != CardState.UNRESOLVED:
             return StepResult(is_finished=True)
 
-        original = card.initiative
-        card.initiative = self.value
+        from goa2.domain.rules_version import HURRY_UP_INITIATIVE_OVERRIDE
 
-        from goa2.domain.models import DurationType
-        from goa2.domain.models.effect import EffectScope, EffectType, Shape
-        from goa2.engine.effect_manager import EffectManager
-
-        EffectManager.create_effect(
-            state=state,
-            source_id=str(state.current_actor_id) if state.current_actor_id else "system",
-            effect_type=EffectType.DELAYED_TRIGGER,
-            scope=EffectScope(shape=Shape.GLOBAL),
-            duration=DurationType.THIS_TURN,
-            is_active=True,
-            finishing_steps=[
-                RestoreCardInitiativeStep(card_id=card.id, original_initiative=original)
-            ],
-        )
+        if state.rules_version >= HURRY_UP_INITIATIVE_OVERRIDE:
+            card.initiative_override = self.value
+        else:
+            self._overwrite_until_end_of_turn(state, card)
 
         return StepResult(
             is_finished=True,
@@ -95,6 +135,25 @@ class SetCardInitiativeStep(GameStep):
                         "value": self.value,
                     },
                 )
+            ],
+        )
+
+    def _overwrite_until_end_of_turn(self, state: GameState, card: Card) -> None:
+        from goa2.domain.models import DurationType
+        from goa2.domain.models.effect import EffectScope, EffectType, Shape
+        from goa2.engine.effect_manager import EffectManager
+
+        original = card.initiative
+        card.initiative = self.value
+        EffectManager.create_effect(
+            state=state,
+            source_id=str(state.current_actor_id) if state.current_actor_id else "system",
+            effect_type=EffectType.DELAYED_TRIGGER,
+            scope=EffectScope(shape=Shape.GLOBAL),
+            duration=DurationType.THIS_TURN,
+            is_active=True,
+            finishing_steps=[
+                RestoreCardInitiativeStep(card_id=card.id, original_initiative=original)
             ],
         )
 
@@ -673,15 +732,11 @@ class ResolveCardStep(GameStep):
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         from goa2.engine.steps.combat import AttackSequenceStep
-        from goa2.engine.steps.effects import CheckPassiveAbilitiesStep
-        from goa2.engine.steps.markers import RemoveTokenStep
         from goa2.engine.steps.movement import (
             FastTravelSequenceStep,
             MoveSequenceStep,
-            ResolvePreActionMovementStep,
         )
-        from goa2.engine.steps.selection import MultiSelectStep
-        from goa2.engine.steps.utility import ForEachStep, LogMessageStep, SetContextFlagStep
+        from goa2.engine.steps.utility import LogMessageStep
 
         hero = state.get_hero(HeroID(self.hero_id))
         if not hero or not hero.current_turn_card:
@@ -696,8 +751,6 @@ class ResolveCardStep(GameStep):
         context["current_card_id"] = card.id
         options = []
 
-        from goa2.engine.rules import get_safe_zones_for_fast_travel
-
         def is_action_available(act_type: ActionType) -> bool:
             # 1. Check Global/Effect Validation (e.g. Spell Break prevention)
             # We pass the 'card' object in context so validation can check exceptions (color).
@@ -708,28 +761,7 @@ class ResolveCardStep(GameStep):
                 return False
 
             if act_type == ActionType.FAST_TRAVEL:
-                hero_positions = state.get_positions(self.hero_id)
-                if not hero_positions:
-                    return False
-                zone_ids = {
-                    z for z in (state.board.get_zone_for_hex(loc) for loc in hero_positions) if z
-                }
-                if not zone_ids:
-                    return False
-
-                if not hero:
-                    return False
-
-                # Ensure team is present
-                team = getattr(hero, "team", None)
-                if not team:
-                    return False
-
-                safe = [
-                    z for zid in zone_ids for z in get_safe_zones_for_fast_travel(state, team, zid)
-                ]
-                if not safe:
-                    return False
+                return _fast_travel_has_safe_zone(state, self.hero_id)
             return True
 
         # Helper to compute option values
@@ -819,42 +851,14 @@ class ResolveCardStep(GameStep):
                 # Track current action type for effect origin tracking
                 context["current_action_type"] = act_type
 
-                # NOTE: Renamed local variable to avoid shadowing re-declaration if any
-                steps_list: list[GameStep] = []
-
-                from goa2.engine.steps.pieces import ChooseActingPieceStep
-
-                steps_list.append(ChooseActingPieceStep(hero_id=self.hero_id))
-
-                # Check for BEFORE_* passive abilities based on action type.
-                # BEFORE_ACTION always fires — primary, secondary, or HOLD —
-                # in addition to any specific BEFORE_ATTACK/MOVEMENT/SKILL.
-                from goa2.domain.models.enums import PassiveTrigger
-
-                steps_list.append(
-                    CheckPassiveAbilitiesStep(trigger=PassiveTrigger.BEFORE_ACTION.value)
-                )
-
-                specific_trigger = None
-                if act_type == ActionType.ATTACK:
-                    specific_trigger = PassiveTrigger.BEFORE_ATTACK
-                elif act_type == ActionType.MOVEMENT:
-                    specific_trigger = PassiveTrigger.BEFORE_MOVEMENT
-                elif act_type == ActionType.SKILL:
-                    specific_trigger = PassiveTrigger.BEFORE_SKILL
-
-                if specific_trigger:
-                    steps_list.append(CheckPassiveAbilitiesStep(trigger=specific_trigger.value))
-
+                action_steps: list[GameStep] = []
                 if is_primary:
-                    steps_list.append(ResolvePreActionMovementStep(hero_id=self.hero_id))
-                    steps_list.append(ResolvePreActionDiscardStep(hero_id=self.hero_id))
-                    steps_list.append(ResolveCardTextStep(card_id=card.id, hero_id=self.hero_id))
+                    action_steps.append(ResolveCardTextStep(card_id=card.id, hero_id=self.hero_id))
                 else:
                     # Secondary: Standard Primitives
                     if act_type == ActionType.MOVEMENT:
                         move_base = card.current_secondary_actions.get(act_type, val)
-                        steps_list.append(
+                        action_steps.append(
                             MoveSequenceStep(
                                 unit_id=self.hero_id,
                                 range_val=move_base,
@@ -863,7 +867,7 @@ class ResolveCardStep(GameStep):
                         )
 
                     elif act_type == ActionType.FAST_TRAVEL:
-                        steps_list.append(
+                        action_steps.append(
                             FastTravelSequenceStep(
                                 unit_id=self.hero_id,
                                 source_card_id=card.id,
@@ -876,7 +880,7 @@ class ResolveCardStep(GameStep):
                         if base_rng == 0:
                             base_rng = 1
 
-                        steps_list.append(
+                        action_steps.append(
                             AttackSequenceStep(
                                 damage=attack_base,
                                 range_val=base_rng,
@@ -886,130 +890,19 @@ class ResolveCardStep(GameStep):
                         )
 
                     elif act_type == ActionType.CLEAR:
-                        # Gate on board presence, not the owner position: a
-                        # multi-piece hero has no owner-level position, and the
-                        # RangeFilter keys off the bound acting piece at
-                        # execution, so build the real selection whenever any
-                        # piece is on the board.
-                        if not state.has_board_presence(self.hero_id):
-                            steps_list.append(
-                                LogMessageStep(
-                                    message=f"{self.hero_id} attempted clear but is not on board."
-                                )
-                            )
-                        else:
-                            steps_list.extend(
-                                [
-                                    MultiSelectStep(
-                                        min_selections=0,
-                                        max_selections=6,
-                                        filters=[
-                                            UnitTypeFilter(unit_type="TOKEN"),
-                                            RangeFilter(max_range=1),
-                                            ImmunityFilter(),
-                                        ],
-                                        output_key="clear_targets",
-                                        target_type=TargetType.UNIT_OR_TOKEN,
-                                        prompt="Select tokens to clear.",
-                                    ),
-                                    ForEachStep(
-                                        list_key="clear_targets",
-                                        item_key="target_id",
-                                        steps_template=[RemoveTokenStep(token_key="target_id")],
-                                    ),
-                                ]
-                            )
+                        action_steps.extend(_clear_steps(state, self.hero_id))
                     elif act_type == ActionType.HOLD:
-                        steps_list.append(LogMessageStep(message=f"{self.hero_id} Holds."))
+                        action_steps.append(LogMessageStep(message=f"{self.hero_id} Holds."))
 
                     elif act_type == ActionType.DEFENSE:
                         # Should not happen as action, but valid in enum
-                        steps_list.append(
+                        action_steps.append(
                             LogMessageStep(message=f"{self.hero_id} Defends (Active).")
                         )
 
-                # Add AFTER_ATTACK passive check for ALL attack actions
-                if act_type == ActionType.ATTACK:
-                    # Store attack info so passives can rebuild the effect
-                    if is_primary and card.current_effect_id:
-                        steps_list.append(
-                            SetContextFlagStep(
-                                key="attack_effect_id",
-                                value=card.current_effect_id,
-                            )
-                        )
-                        steps_list.append(SetContextFlagStep(key="attack_card_id", value=card.id))
-                    steps_list.append(
-                        CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_ATTACK.value)
-                    )
-
-                # Add AFTER_MOVEMENT passive check for ALL movement actions
-                if act_type == ActionType.MOVEMENT:
-                    steps_list.append(
-                        CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_MOVEMENT.value)
-                    )
-
-                # Add AFTER_BASIC_SKILL passive check for Gold/Silver SKILL cards
-                if act_type == ActionType.SKILL and card.current_color in (
-                    CardColor.GOLD,
-                    CardColor.SILVER,
-                ):
-                    steps_list.append(
-                        CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_BASIC_SKILL.value)
-                    )
-
-                # Add AFTER_BASIC_ACTION passive check for basic card actions
-                if card.is_basic and act_type in (
-                    ActionType.ATTACK,
-                    ActionType.MOVEMENT,
-                    ActionType.SKILL,
-                ):
-                    steps_list.append(
-                        SetContextFlagStep(key="basic_action_type", value=act_type.value)
-                    )
-                    steps_list.append(SetContextFlagStep(key="basic_action_value", value=val))
-                    # Store range for attack repeats
-                    if act_type == ActionType.ATTACK:
-                        base_rng_ba = card.get_base_stat_value(StatType.RANGE)
-                        if base_rng_ba == 0:
-                            base_rng_ba = 1
-                        total_rng_ba = get_computed_stat(
-                            state,
-                            UnitID(self.hero_id),
-                            StatType.RANGE,
-                            base_rng_ba,
-                        )
-                        steps_list.append(
-                            SetContextFlagStep(key="basic_action_range", value=total_rng_ba)
-                        )
-                    # Store effect info for primary actions so passives can
-                    # rebuild the full effect sequence (e.g. Blink Strike)
-                    if is_primary and card.current_effect_id:
-                        steps_list.append(
-                            SetContextFlagStep(
-                                key="basic_action_effect_id",
-                                value=card.current_effect_id,
-                            )
-                        )
-                    steps_list.append(SetContextFlagStep(key="basic_action_card_id", value=card.id))
-                    steps_list.append(
-                        CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_BASIC_ACTION.value)
-                    )
-
-                # Fires only after a PRIMARY action (Cutter - Legend of the
-                # Skies). Secondary actions must not trigger it.
-                if is_primary:
-                    steps_list.append(
-                        CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_PRIMARY_ACTION.value)
-                    )
-
-                # Fires after the card's action fully resolves, primary or
-                # secondary (Wuk - March of Nature). Must be last so it runs
-                # after the AFTER_* checks above.
-                steps_list.append(
-                    CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_RESOLVE_CARD.value)
+                steps_list = build_card_action_lifecycle(
+                    state, self.hero_id, card, act_type, val, is_primary, action_steps
                 )
-
                 return StepResult(is_finished=True, new_steps=steps_list)
 
         return StepResult(
@@ -1529,8 +1422,14 @@ class RetrieveUnresolvedCardStep(GameStep):
                 player_id=self.hero_id,
                 prompt="Alternative Timelines: retrieve one of your unresolved cards.",
                 options=[
-                    {"id": first.id, "text": f"{first.name} (initiative {first.initiative})"},
-                    {"id": second.id, "text": f"{second.name} (initiative {second.initiative})"},
+                    {
+                        "id": first.id,
+                        "text": f"{first.name} (initiative {first.effective_initiative})",
+                    },
+                    {
+                        "id": second.id,
+                        "text": f"{second.name} (initiative {second.effective_initiative})",
+                    },
                 ],
             ),
         )
@@ -1858,7 +1757,8 @@ class PerformPrimaryActionStep(GameStep):
     Looks up a card from context, computes its stats, calls its effect's
     build_steps(), and pushes the resulting steps onto the stack.
 
-    Used by Ursafar's Angry Roar, Instinctive Reaction, Evolutionary Response.
+    From REPERFORM_OFFERS_REPLACEMENT on, a Movement or Attack primary may be
+    replaced by Fast Travel or Clear, as on a normal turn.
     """
 
     type: StepType = StepType.PERFORM_PRIMARY_ACTION
@@ -1939,6 +1839,46 @@ class PerformPrimaryActionStep(GameStep):
         # the outer action (Angry Roar, Reload, Bullet Time, etc.).
         from goa2.engine.steps.phases import RestoreActionContextStep, push_action_context
 
+        replacement = self._replacement_action(state, context, str(actor_id), card, action_type)
+        if replacement is not None:
+            choice = self.pending_input.get("selection") if self.pending_input else None
+            if choice == replacement.name:
+                push_action_context(
+                    context,
+                    action_type=replacement,
+                    card_id=card.id,
+                    card_owner_id=str(hero.id),
+                )
+                return StepResult(
+                    is_finished=True,
+                    new_steps=[
+                        *self._replacement_steps(state, str(actor_id), card, replacement),
+                        RestoreActionContextStep(),
+                    ],
+                )
+            if choice != action_type.name:
+                self.pending_input = None
+                return StepResult(
+                    requires_input=True,
+                    input_request=create_input_request(
+                        request_type=InputRequestType.CHOOSE_ACTION,
+                        player_id=str(actor_id),
+                        prompt=f"Choose an action to perform on {card.name}",
+                        options=[
+                            {
+                                "id": action_type.name,
+                                "type": action_type,
+                                "text": f"Primary: {action_type.name}",
+                            },
+                            {
+                                "id": replacement.name,
+                                "type": replacement,
+                                "text": f"Replacement: {replacement.name}",
+                            },
+                        ],
+                    ),
+                )
+
         push_action_context(
             context,
             action_type=action_type,
@@ -1956,6 +1896,45 @@ class PerformPrimaryActionStep(GameStep):
             is_finished=True,
             new_steps=[*steps, RestoreActionContextStep()],
         )
+
+    @staticmethod
+    def _replacement_action(
+        state: GameState,
+        context: dict[str, Any],
+        actor_id: str,
+        card: Card,
+        action_type: ActionType,
+    ) -> ActionType | None:
+        """Fast Travel / Clear, offered only when performing it would do something."""
+        from goa2.domain.rules_version import REPERFORM_OFFERS_REPLACEMENT
+
+        if state.rules_version < REPERFORM_OFFERS_REPLACEMENT:
+            return None
+        replacement = {
+            ActionType.MOVEMENT: ActionType.FAST_TRAVEL,
+            ActionType.ATTACK: ActionType.CLEAR,
+        }.get(action_type)
+        if replacement is None:
+            return None
+        if not state.validator.can_perform_action(
+            state, actor_id, replacement, context={"card": card}
+        ).allowed:
+            return None
+        if replacement == ActionType.FAST_TRAVEL:
+            available = _fast_travel_has_safe_zone(state, actor_id)
+        else:
+            available = bool(_clear_selection()._get_candidates(state, context))
+        return replacement if available else None
+
+    @staticmethod
+    def _replacement_steps(
+        state: GameState, actor_id: str, card: Card, replacement: ActionType
+    ) -> list[GameStep]:
+        from goa2.engine.steps.movement import FastTravelSequenceStep
+
+        if replacement == ActionType.FAST_TRAVEL:
+            return [FastTravelSequenceStep(unit_id=actor_id, source_card_id=card.id)]
+        return _clear_steps(state, actor_id)
 
     @classmethod
     def _inject_exclusion_filter(cls, steps: list[GameStep], exclude_key: str) -> None:
@@ -2165,10 +2144,10 @@ class PerformCardActionStep(GameStep):
                 )
                 context["skip_markers"] = self.skip_markers
 
-            action_steps = self._build_action_steps(
+            action_steps = build_card_action_steps(
                 state, context, performer_id, performer, card, act_type, val, is_primary
             )
-            lifecycle_steps = self._build_lifecycle_steps(
+            lifecycle_steps = build_card_action_lifecycle(
                 state,
                 performer_id,
                 card,
@@ -2176,6 +2155,7 @@ class PerformCardActionStep(GameStep):
                 val,
                 is_primary,
                 action_steps,
+                after_resolve_card=not self.suppress_after_resolve_card,
             )
             from goa2.engine.steps.phases import RestoreActionContextStep
 
@@ -2189,193 +2169,211 @@ class PerformCardActionStep(GameStep):
 
         return request_action()
 
-    def _build_action_steps(
-        self,
-        state: GameState,
-        context: dict[str, Any],
-        performer_id: str,
-        performer: Hero,
-        card: Card,
-        act_type: ActionType,
-        val: int,
-        is_primary: bool,
-    ) -> list[GameStep]:
-        from goa2.engine.stats import compute_card_stats
-        from goa2.engine.steps.combat import AttackSequenceStep
-        from goa2.engine.steps.movement import FastTravelSequenceStep, MoveSequenceStep
-        from goa2.engine.steps.utility import LogMessageStep
 
-        if is_primary:
-            context["reperforming_card_id"] = card.id
-            stats = compute_card_stats(state, UnitID(performer_id), card)
-            if card.current_effect_id:
-                from goa2.engine.effects import CardEffectRegistry
+def build_card_action_steps(
+    state: GameState,
+    context: dict[str, Any],
+    performer_id: str,
+    performer: Hero,
+    card: Card,
+    act_type: ActionType,
+    val: int,
+    is_primary: bool,
+) -> list[GameStep]:
+    from goa2.engine.stats import compute_card_stats
+    from goa2.engine.steps.combat import AttackSequenceStep
+    from goa2.engine.steps.movement import FastTravelSequenceStep, MoveSequenceStep
+    from goa2.engine.steps.utility import LogMessageStep
 
-                effect = CardEffectRegistry.get_for_card(card)
-                if effect:
-                    return effect.get_steps_with_stats(state, performer, card, stats)
-            # No registered effect — fall back to bare primitives.
-            if act_type == ActionType.ATTACK:
-                return [AttackSequenceStep(damage=stats.primary_value, range_val=stats.range or 1)]
-            if act_type == ActionType.MOVEMENT:
-                return [MoveSequenceStep(unit_id=performer_id, range_val=stats.primary_value)]
-            return []
+    if is_primary:
+        context["reperforming_card_id"] = card.id
+        stats = compute_card_stats(state, UnitID(performer_id), card)
+        if card.current_effect_id:
+            from goa2.engine.effects import CardEffectRegistry
 
-        # Secondary primitives, mirroring ResolveCardStep.
-        if act_type == ActionType.MOVEMENT:
-            move_base = card.current_secondary_actions.get(act_type, val)
-            return [
-                MoveSequenceStep(
-                    unit_id=performer_id,
-                    range_val=move_base,
-                    range_stat_type=StatType.MOVEMENT,
-                )
-            ]
-        if act_type == ActionType.FAST_TRAVEL:
-            return [
-                FastTravelSequenceStep(
-                    unit_id=performer_id,
-                    source_card_id=card.id,
-                )
-            ]
+            effect = CardEffectRegistry.get_for_card(card)
+            if effect:
+                return effect.get_steps_with_stats(state, performer, card, stats)
+        # No registered effect — fall back to bare primitives.
         if act_type == ActionType.ATTACK:
-            attack_base = card.current_secondary_actions.get(act_type, val)
-            base_rng = card.get_base_stat_value(StatType.RANGE)
-            if base_rng == 0:
-                base_rng = 1
-            return [
-                AttackSequenceStep(
-                    damage=attack_base,
-                    range_val=base_rng,
-                    damage_stat_type=StatType.ATTACK,
-                    range_stat_type=StatType.RANGE,
-                )
-            ]
-        if act_type == ActionType.CLEAR:
-            from goa2.engine.steps.markers import RemoveTokenStep
-            from goa2.engine.steps.selection import MultiSelectStep
-            from goa2.engine.steps.utility import ForEachStep
+            return [AttackSequenceStep(damage=stats.primary_value, range_val=stats.range or 1)]
+        if act_type == ActionType.MOVEMENT:
+            return [MoveSequenceStep(unit_id=performer_id, range_val=stats.primary_value)]
+        return []
 
-            if not state.has_board_presence(performer_id):
-                return [
-                    LogMessageStep(message=f"{performer_id} attempted clear but is not on board.")
-                ]
-            return [
-                MultiSelectStep(
-                    min_selections=0,
-                    max_selections=6,
-                    filters=[
-                        UnitTypeFilter(unit_type="TOKEN"),
-                        RangeFilter(max_range=1),
-                        ImmunityFilter(),
-                    ],
-                    output_key="clear_targets",
-                    target_type=TargetType.UNIT_OR_TOKEN,
-                    prompt="Select tokens to clear.",
-                ),
-                ForEachStep(
-                    list_key="clear_targets",
-                    item_key="target_id",
-                    steps_template=[RemoveTokenStep(token_key="target_id")],
-                ),
-            ]
-        # HOLD (or anything unhandled): nothing to do.
-        return [LogMessageStep(message=f"{performer_id} performs {act_type}.")]
-
-    def _build_lifecycle_steps(
-        self,
-        state: GameState,
-        performer_id: str,
-        card: Card,
-        act_type: ActionType,
-        val: int,
-        is_primary: bool,
-        action_steps: list[GameStep],
-    ) -> list[GameStep]:
-        from goa2.domain.models.enums import PassiveTrigger
-        from goa2.engine.steps.effects import CheckPassiveAbilitiesStep
-        from goa2.engine.steps.movement import ResolvePreActionMovementStep
-        from goa2.engine.steps.pieces import ChooseActingPieceStep
-        from goa2.engine.steps.utility import SetContextFlagStep
-
-        steps: list[GameStep] = [
-            ChooseActingPieceStep(hero_id=performer_id),
-            CheckPassiveAbilitiesStep(trigger=PassiveTrigger.BEFORE_ACTION.value),
+    # Secondary primitives, mirroring ResolveCardStep.
+    if act_type == ActionType.MOVEMENT:
+        move_base = card.current_secondary_actions.get(act_type, val)
+        return [
+            MoveSequenceStep(
+                unit_id=performer_id,
+                range_val=move_base,
+                range_stat_type=StatType.MOVEMENT,
+            )
         ]
-        specific_before = {
+    if act_type == ActionType.FAST_TRAVEL:
+        return [
+            FastTravelSequenceStep(
+                unit_id=performer_id,
+                source_card_id=card.id,
+            )
+        ]
+    if act_type == ActionType.ATTACK:
+        attack_base = card.current_secondary_actions.get(act_type, val)
+        base_rng = card.get_base_stat_value(StatType.RANGE)
+        if base_rng == 0:
+            base_rng = 1
+        return [
+            AttackSequenceStep(
+                damage=attack_base,
+                range_val=base_rng,
+                damage_stat_type=StatType.ATTACK,
+                range_stat_type=StatType.RANGE,
+            )
+        ]
+    if act_type == ActionType.CLEAR:
+        return _clear_steps(state, performer_id)
+    # HOLD (or anything unhandled): nothing to do.
+    return [LogMessageStep(message=f"{performer_id} performs {act_type}.")]
+
+
+def build_card_action_lifecycle(
+    state: GameState,
+    performer_id: str,
+    card: Card,
+    act_type: ActionType,
+    val: int,
+    is_primary: bool,
+    action_steps: list[GameStep],
+    *,
+    after_resolve_card: bool = True,
+) -> list[GameStep]:
+    from goa2.domain.models.enums import PassiveTrigger
+    from goa2.engine.steps.effects import CheckPassiveAbilitiesStep
+    from goa2.engine.steps.movement import ResolvePreActionMovementStep, move_restrictions
+    from goa2.engine.steps.pieces import ChooseActingPieceStep
+
+    steps: list[GameStep] = [
+        ChooseActingPieceStep(hero_id=performer_id),
+        *action_checks_before(act_type),
+    ]
+    if is_primary:
+        steps.extend(
+            [
+                ResolvePreActionMovementStep(hero_id=performer_id),
+                ResolvePreActionDiscardStep(hero_id=performer_id),
+            ]
+        )
+    steps.extend(action_steps)
+    steps.extend(
+        action_checks_after(
+            state,
+            performer_id,
+            card,
+            act_type,
+            val,
+            is_primary,
+            move_restrictions=move_restrictions(action_steps),
+        )
+    )
+    if after_resolve_card:
+        steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_RESOLVE_CARD.value))
+    return steps
+
+
+def action_checks_before(act_type: ActionType | None) -> list[GameStep]:
+    """Passive checks that open every action: BEFORE_ACTION, then the type's BEFORE_*."""
+    from goa2.domain.models.enums import PassiveTrigger
+    from goa2.engine.steps.effects import CheckPassiveAbilitiesStep
+
+    steps: list[GameStep] = [CheckPassiveAbilitiesStep(trigger=PassiveTrigger.BEFORE_ACTION.value)]
+    specific = (
+        {
             ActionType.ATTACK: PassiveTrigger.BEFORE_ATTACK,
             ActionType.MOVEMENT: PassiveTrigger.BEFORE_MOVEMENT,
             ActionType.SKILL: PassiveTrigger.BEFORE_SKILL,
         }.get(act_type)
-        if specific_before is not None:
-            steps.append(CheckPassiveAbilitiesStep(trigger=specific_before.value))
-        if is_primary:
-            steps.extend(
-                [
-                    ResolvePreActionMovementStep(hero_id=performer_id),
-                    ResolvePreActionDiscardStep(hero_id=performer_id),
-                ]
-            )
-        steps.extend(action_steps)
+        if act_type is not None
+        else None
+    )
+    if specific is not None:
+        steps.append(CheckPassiveAbilitiesStep(trigger=specific.value))
+    return steps
 
-        specific_after = {
-            ActionType.ATTACK: PassiveTrigger.AFTER_ATTACK,
-            ActionType.MOVEMENT: PassiveTrigger.AFTER_MOVEMENT,
-        }.get(act_type)
-        if act_type == ActionType.ATTACK and is_primary and card.current_effect_id:
-            steps.extend(
-                [
-                    SetContextFlagStep(key="attack_effect_id", value=card.current_effect_id),
-                    SetContextFlagStep(key="attack_card_id", value=card.id),
-                ]
-            )
-        if specific_after is not None:
-            steps.append(CheckPassiveAbilitiesStep(trigger=specific_after.value))
-        if act_type == ActionType.SKILL and card.current_color in (
-            CardColor.GOLD,
-            CardColor.SILVER,
-        ):
-            steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_BASIC_SKILL.value))
-        if card.is_basic and act_type in (
-            ActionType.ATTACK,
-            ActionType.MOVEMENT,
-            ActionType.SKILL,
-        ):
-            steps.extend(
-                [
-                    SetContextFlagStep(key="basic_action_type", value=act_type.value),
-                    SetContextFlagStep(key="basic_action_value", value=val),
-                ]
-            )
-            if act_type == ActionType.ATTACK:
-                base_range = card.get_base_stat_value(StatType.RANGE) or 1
-                steps.append(
-                    SetContextFlagStep(
-                        key="basic_action_range",
-                        value=get_computed_stat(
-                            state,
-                            UnitID(performer_id),
-                            StatType.RANGE,
-                            base_range,
-                        ),
-                    )
-                )
-            if is_primary and card.current_effect_id:
-                steps.append(
-                    SetContextFlagStep(
-                        key="basic_action_effect_id",
-                        value=card.current_effect_id,
-                    )
-                )
-            steps.append(SetContextFlagStep(key="basic_action_card_id", value=card.id))
-            steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_BASIC_ACTION.value))
-        if is_primary:
+
+def action_checks_after(
+    state: GameState,
+    performer_id: str,
+    card: Card,
+    act_type: ActionType,
+    val: int,
+    is_primary: bool,
+    *,
+    move_restrictions: dict[str, bool] | None = None,
+) -> list[GameStep]:
+    """Passive checks (and the context they read) that close an action on ``card``."""
+    from goa2.domain.models.enums import PassiveTrigger
+    from goa2.engine.steps.effects import CheckPassiveAbilitiesStep
+    from goa2.engine.steps.utility import SetContextFlagStep
+
+    steps: list[GameStep] = []
+    if act_type == ActionType.ATTACK and is_primary and card.current_effect_id:
+        steps.extend(
+            [
+                SetContextFlagStep(key="attack_effect_id", value=card.current_effect_id),
+                SetContextFlagStep(key="attack_card_id", value=card.id),
+            ]
+        )
+    specific = {
+        ActionType.ATTACK: PassiveTrigger.AFTER_ATTACK,
+        ActionType.MOVEMENT: PassiveTrigger.AFTER_MOVEMENT,
+    }.get(act_type)
+    if specific is not None:
+        steps.append(CheckPassiveAbilitiesStep(trigger=specific.value))
+    if act_type == ActionType.SKILL and card.current_color in (
+        CardColor.GOLD,
+        CardColor.SILVER,
+    ):
+        steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_BASIC_SKILL.value))
+    if card.is_basic and act_type in (
+        ActionType.ATTACK,
+        ActionType.MOVEMENT,
+        ActionType.SKILL,
+    ):
+        steps.extend(
+            [
+                SetContextFlagStep(key="basic_action_type", value=act_type.value),
+                SetContextFlagStep(key="basic_action_value", value=val),
+            ]
+        )
+        if act_type == ActionType.ATTACK:
+            base_range = card.get_base_stat_value(StatType.RANGE) or 1
             steps.append(
-                CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_PRIMARY_ACTION.value)
+                SetContextFlagStep(
+                    key="basic_action_range",
+                    value=get_computed_stat(
+                        state,
+                        UnitID(performer_id),
+                        StatType.RANGE,
+                        base_range,
+                    ),
+                )
             )
-        if not self.suppress_after_resolve_card:
-            steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_RESOLVE_CARD.value))
-        return steps
+        if is_primary and card.current_effect_id:
+            steps.append(
+                SetContextFlagStep(
+                    key="basic_action_effect_id",
+                    value=card.current_effect_id,
+                )
+            )
+        steps.append(SetContextFlagStep(key="basic_action_card_id", value=card.id))
+        steps.append(
+            SetContextFlagStep(key="basic_action_move_restrictions", value=move_restrictions or {})
+        )
+        steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_BASIC_ACTION.value))
+    if is_primary:
+        steps.append(CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_PRIMARY_ACTION.value))
+    return steps
 
 
 class ConvertCardToItemStep(GameStep):

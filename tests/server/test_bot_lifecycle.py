@@ -308,7 +308,7 @@ def test_actual_registry_rejects_agent_publication_for_orphaned_game(
             if registry_state == "missing":
                 registry._games.pop(game.game_id)
             else:
-                registry._games[game.game_id] = cast(Any, object())
+                registry._games[game.game_id] = cast(Any, SimpleNamespace())
         finally:
             release.set()
         await worker

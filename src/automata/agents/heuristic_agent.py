@@ -681,11 +681,7 @@ class HeuristicAgent:
             destination_filter = FastTravelDestinationFilter(unit_id=board_actor_id)
             context = state.execution_context
             try:
-                destinations = [
-                    candidate
-                    for candidate in state.board.tiles
-                    if destination_filter.apply(candidate, state, context)
-                ]
+                destinations = destination_filter.destinations(state, context)
             except (AttributeError, KeyError, TypeError, ValueError):
                 return fallback
 

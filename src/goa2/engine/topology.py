@@ -109,19 +109,25 @@ class TopologyService:
         Returns:
             True if hexes can interact, False if blocked by topology
         """
-        query_unit_ids = self._query_unit_ids(origin, target, state, unit_ids)
+        # Resolved only when a topology effect exists: most boards have none,
+        # and this check runs for every candidate hex of every selection.
+        query_unit_ids: tuple[str, ...] | None = None
 
         for effect in state.active_effects:
+            if effect.effect_type not in (
+                EffectType.TOPOLOGY_SPLIT,
+                EffectType.TOPOLOGY_ISOLATION,
+            ):
+                continue
+            if query_unit_ids is None:
+                query_unit_ids = self._query_unit_ids(origin, target, state, unit_ids)
+            if self._ignored_for_units(effect, state, query_unit_ids):
+                continue
             if effect.effect_type == EffectType.TOPOLOGY_SPLIT:
-                if self._ignored_for_units(effect, state, query_unit_ids):
-                    continue
                 if not self._check_split(origin, target, effect):
                     return False
-            elif effect.effect_type == EffectType.TOPOLOGY_ISOLATION:
-                if self._ignored_for_units(effect, state, query_unit_ids):
-                    continue
-                if not self._check_isolation(origin, target, effect, state):
-                    return False
+            elif not self._check_isolation(origin, target, effect, state):
+                return False
         return True
 
     def are_adjacent(

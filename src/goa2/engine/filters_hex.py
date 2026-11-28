@@ -728,39 +728,66 @@ class FastTravelDestinationFilter(FilterCondition):
     def apply(self, candidate: Any, state: GameState, context: dict) -> bool:
         if not isinstance(candidate, Hex):
             return False
+        origin = self._origin(state, context)
+        return origin is not None and self._accepts(candidate, state, context, origin)
 
+    def destinations(self, state: GameState, context: dict) -> list[Hex]:
+        """Every board hex ``apply`` accepts, in board order.
+
+        Same answer as calling ``apply`` on each tile, but the per-unit checks
+        (fast-travel permission, safe zones) run once instead of once per tile.
+        """
+        origin = self._origin(state, context)
+        if origin is None:
+            return []
+        return [h for h in state.board.tiles if self._accepts(h, state, context, origin)]
+
+    def _origin(
+        self, state: GameState, context: dict
+    ) -> tuple[str, Hex, str, list[str]] | None:
+        """Per-unit part of the rule: who travels, from where, to which zones."""
         uid = self.unit_id or state.current_actor_id
         if not uid:
-            return False
+            return None
 
         # Check validation first
         if not state.validator.can_fast_travel(
             state, str(uid), context, source_card_id=self.source_card_id
         ).allowed:
-            return False
+            return None
 
         unit = state.get_unit(UnitID(str(uid)))
         if not unit:
-            return False
+            return None
 
         current_hex = state.entity_locations.get(BoardEntityID(str(uid)))
         if not current_hex:
-            return False
+            return None
 
         current_zone_id = state.board.get_zone_for_hex(current_hex)
         if not current_zone_id:
-            return False
+            return None
 
         from goa2.engine.rules import get_safe_zones_for_fast_travel
 
         if unit.team is None:
-            return False
+            return None
 
         safe_zones = get_safe_zones_for_fast_travel(state, unit.team, current_zone_id)
 
         if not safe_zones:
-            return False
+            return None
+        return str(uid), current_hex, current_zone_id, safe_zones
 
+    def _accepts(
+        self,
+        candidate: Hex,
+        state: GameState,
+        context: dict,
+        origin: tuple[str, Hex, str, list[str]],
+    ) -> bool:
+        """Per-destination part of the rule."""
+        uid, current_hex, current_zone_id, safe_zones = origin
         # Check if candidate is in a safe zone and empty
         cand_zone_id = state.board.get_zone_for_hex(candidate)
         if cand_zone_id not in safe_zones:

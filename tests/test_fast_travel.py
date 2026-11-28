@@ -505,3 +505,16 @@ def test_fast_travel_revalidates_prefilled_destination_and_zone_change():
 
     assert result.input_request is None
     assert state.get_position("hero1") == Hex(q=-2, r=0, s=2)
+
+
+def test_destinations_matches_apply_on_every_tile():
+    """The bulk helper the heuristic bot uses must offer exactly what apply() accepts."""
+    from goa2.engine.filters import FastTravelDestinationFilter
+
+    for require_zone_change in (False, True):
+        state = _two_zone_state()
+        flt = FastTravelDestinationFilter(unit_id="hero1", require_zone_change=require_zone_change)
+        expected = [h for h in state.board.tiles if flt.apply(h, state, {})]
+
+        assert flt.destinations(state, {}) == expected
+        assert expected, "fixture should offer at least one destination"

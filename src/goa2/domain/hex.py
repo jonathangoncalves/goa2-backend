@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+_object_setattr = object.__setattr__
+
 
 class HexDirection(int, Enum):
     """
@@ -51,11 +53,25 @@ class Hex(BaseModel):
             raise ValueError(f"Hex coordinates ({values['q']}, {values['r']}, {s}) must sum to 0")
         return s
 
+    # Hex arithmetic runs millions of times per bot decision. Sums, differences
+    # and scalings of valid hexes are valid, so they skip validation, and
+    # equality/hashing compare the three ints directly. The hash is the one
+    # pydantic generates for frozen models (hash of the field tuple), so set
+    # iteration order is unchanged.
+    def __eq__(self, other: object) -> bool:
+        if other.__class__ is Hex:
+            return self.__dict__ == other.__dict__
+        return super().__eq__(other)
+
+    def __hash__(self) -> int:
+        d = self.__dict__
+        return hash((d["q"], d["r"], d["s"]))
+
     def __add__(self, other: Hex) -> Hex:
-        return Hex(q=self.q + other.q, r=self.r + other.r, s=self.s + other.s)
+        return _trusted_hex(self.q + other.q, self.r + other.r, self.s + other.s)
 
     def __sub__(self, other: Hex) -> Hex:
-        return Hex(q=self.q - other.q, r=self.r - other.r, s=self.s - other.s)
+        return _trusted_hex(self.q - other.q, self.r - other.r, self.s - other.s)
 
     def __str__(self) -> str:
         return f"({self.q}, {self.r}, {self.s})"
@@ -91,35 +107,22 @@ class Hex(BaseModel):
         Manhattan distance between two hexes.
         Used for Range and Radius calculations.
         """
-        return (self - other).length()
+        a, b = self.__dict__, other.__dict__
+        return max(abs(a["q"] - b["q"]), abs(a["r"] - b["r"]), abs(a["s"] - b["s"]))
 
     def scale(self, factor: int) -> Hex:
         """Scales the hex coordinates by a factor."""
-        return Hex(q=self.q * factor, r=self.r * factor, s=self.s * factor)
+        return _trusted_hex(self.q * factor, self.r * factor, self.s * factor)
 
     def neighbor(self, direction_index: int) -> Hex:
         """Returns the neighbor in a specific direction index (0-5)."""
-        vectors = [
-            Hex(q=1, r=0, s=-1),
-            Hex(q=1, r=-1, s=0),
-            Hex(q=0, r=-1, s=1),
-            Hex(q=-1, r=0, s=1),
-            Hex(q=-1, r=1, s=0),
-            Hex(q=0, r=1, s=-1),
-        ]
-        return self + vectors[direction_index % 6]
+        dq, dr, ds = _DIRECTIONS[direction_index % 6]
+        return _trusted_hex(self.q + dq, self.r + dr, self.s + ds)
 
     def neighbors(self) -> list[Hex]:
         """Returns the 6 adjacent hexes."""
-        vectors = [
-            Hex(q=1, r=0, s=-1),
-            Hex(q=1, r=-1, s=0),
-            Hex(q=0, r=-1, s=1),
-            Hex(q=-1, r=0, s=1),
-            Hex(q=-1, r=1, s=0),
-            Hex(q=0, r=1, s=-1),
-        ]
-        return [self + v for v in vectors]
+        q, r, s = self.q, self.r, self.s
+        return [_trusted_hex(q + dq, r + dr, s + ds) for dq, dr, ds in _DIRECTIONS]
 
     def ring(self, radius: int) -> list[Hex]:
         """
@@ -202,7 +205,7 @@ class Hex(BaseModel):
         results = []
         current = self
         for _ in range(N):
-            current = Hex(q=current.q + dq, r=current.r + dr, s=current.s + ds)
+            current = _trusted_hex(current.q + dq, current.r + dr, current.s + ds)
             results.append(current)
 
         return results
@@ -226,19 +229,8 @@ class Hex(BaseModel):
         unit_r = diff.r // dist
         unit_s = diff.s // dist
 
-        unit_vec = Hex(q=unit_q, r=unit_r, s=unit_s)
-
-        vectors = [
-            Hex(q=1, r=0, s=-1),
-            Hex(q=1, r=-1, s=0),
-            Hex(q=0, r=-1, s=1),
-            Hex(q=-1, r=0, s=1),
-            Hex(q=-1, r=1, s=0),
-            Hex(q=0, r=1, s=-1),
-        ]
-
         try:
-            return vectors.index(unit_vec)
+            return _DIRECTIONS.index((unit_q, unit_r, unit_s))
         except ValueError:
             return None
 
@@ -257,3 +249,25 @@ class Hex(BaseModel):
         else:
             s = -q - r
         return Hex(q=int(q), r=int(r), s=int(s))
+
+
+# Clockwise from NE, matching HexDirection.
+_DIRECTIONS: tuple[tuple[int, int, int], ...] = (
+    (1, 0, -1),
+    (1, -1, 0),
+    (0, -1, 1),
+    (-1, 0, 1),
+    (-1, 1, 0),
+    (0, 1, -1),
+)
+
+
+def _trusted_hex(q: int, r: int, s: int) -> Hex:
+    """Build a Hex the caller already knows is valid, the way
+    ``Hex.model_construct`` does but without its per-field bookkeeping."""
+    h = Hex.__new__(Hex)
+    _object_setattr(h, "__dict__", {"q": q, "r": r, "s": s})
+    _object_setattr(h, "__pydantic_fields_set__", {"q", "r", "s"})
+    _object_setattr(h, "__pydantic_extra__", None)
+    _object_setattr(h, "__pydantic_private__", None)
+    return h

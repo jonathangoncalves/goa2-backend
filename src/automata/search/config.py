@@ -46,11 +46,13 @@ PROD_MIN_ITERATIONS: int = 1
 PROD_MAX_ITERATIONS: int = 1000
 
 PROD_MIN_DECISION_TIMEOUT_SECONDS: float = 0.05
-PROD_MAX_DECISION_TIMEOUT_SECONDS: float = 5.0
+# Raised from 5 s for local play: one game at a time, and each search runs on a
+# single core (GIL), so more time is the only way to get more simulations.
+PROD_MAX_DECISION_TIMEOUT_SECONDS: float = 15.0
 
 # Default production values applied when a client omits the field.
 PROD_DEFAULT_ITERATIONS: int = 200
-PROD_DEFAULT_DECISION_TIMEOUT_SECONDS: float = 2.0
+PROD_DEFAULT_DECISION_TIMEOUT_SECONDS: float = 5.0
 
 # Process-wide concurrency cap on live ISMCTS searches. The coordinator
 # guards ``asyncio.to_thread(search)`` with a semaphore of this size; extra

@@ -95,20 +95,26 @@ class ActionValidationMixin:
             """
             from goa2.engine.effects import get_active_aura_effects
 
+            # Same order as looping heroes inside each action type, but the
+            # aura lookup runs once instead of once per action type.
+            auras = [
+                (source_hero, source_card, card_effect)
+                for team in state.teams.values()
+                for source_hero in team.heroes
+                for source_card, card_effect in get_active_aura_effects(state, source_hero)
+            ]
             for required_action_type in required_action_types:
-                for team in state.teams.values():
-                    for source_hero in team.heroes:
-                        for source_card, card_effect in get_active_aura_effects(state, source_hero):
-                            reason = card_effect.get_action_prevention_reason(
-                                state,
-                                source_hero,
-                                source_card,
-                                check_id,
-                                required_action_type,
-                                card_obj if isinstance(card_obj, Card) else None,
-                            )
-                            if reason:
-                                return reason, str(source_hero.id)
+                for source_hero, source_card, card_effect in auras:
+                    reason = card_effect.get_action_prevention_reason(
+                        state,
+                        source_hero,
+                        source_card,
+                        check_id,
+                        required_action_type,
+                        card_obj if isinstance(card_obj, Card) else None,
+                    )
+                    if reason:
+                        return reason, str(source_hero.id)
             return None
 
         def blocking_result(check_id: str, check_hex: Hex) -> ValidationResult | None:

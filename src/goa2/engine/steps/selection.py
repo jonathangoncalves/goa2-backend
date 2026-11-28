@@ -298,7 +298,7 @@ class SelectStep(GameStep):
                 candidates = [c.id for c in source_list]
 
         valid_candidates = []
-        effective_filters = self._get_effective_filters()
+        checks = [f.bind(state, context) for f in self._get_effective_filters()]
         for c in candidates:
             # Intrinsic Validation for UNITS: Check can_be_targeted (LOS, etc.)
             # Only actual units are validated — tokens skip it in both modes
@@ -313,12 +313,7 @@ class SelectStep(GameStep):
                 if not val_res.allowed:
                     continue
 
-            is_valid = True
-            for f in effective_filters:
-                if not f.apply(c, state, context):
-                    is_valid = False
-                    break
-            if is_valid:
+            if all(check(c) for check in checks):
                 valid_candidates.append(c)
 
         if not valid_candidates:

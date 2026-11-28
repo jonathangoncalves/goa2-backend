@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import Field, field_serializer, field_validator
@@ -20,6 +21,9 @@ from goa2.engine.filters_base import (
     revalidate_filters,
 )
 from goa2.engine.topology import get_topology_service
+
+# Marks a per-pass value that has not been computed yet.
+_UNSET = object()
 
 
 class ObstacleFilter(FilterCondition):
@@ -402,6 +406,28 @@ class RangeFilter(FilterCondition):
     distance_mode: Literal["topology", "geometric"] = "topology"
 
     def apply(self, candidate: Any, state: GameState, context: dict) -> bool:
+        return self.bind(state, context)(candidate)
+
+    def bind(self, state: GameState, context: dict) -> Callable[[Any], bool]:
+        # The bounds and the origin do not depend on the candidate, so a
+        # selection over every board tile resolves them once, on first use.
+        resolved: tuple[int | None, int | None, Hex | None, Any] | object = _UNSET
+
+        def check(candidate: Any) -> bool:
+            nonlocal resolved
+            if resolved is _UNSET:
+                resolved = self._resolve(state, context)
+            max_r, min_r, origin_hex, origin_uid = resolved  # type: ignore[misc]
+            if origin_hex is None:
+                return False
+            return self._in_range(candidate, state, origin_hex, origin_uid, min_r, max_r)
+
+        return check
+
+    def _resolve(
+        self, state: GameState, context: dict
+    ) -> tuple[int | None, int | None, Hex | None, Any]:
+        """Bounds and origin; origin None means no candidate is in range."""
         # Resolve runtime bounds from context if keys are provided, otherwise
         # fall back to the static min_range/max_range literals. None on either
         # bound means "unbounded" on that side.
@@ -437,12 +463,23 @@ class RangeFilter(FilterCondition):
                 origin_uid = state.current_actor_id
 
             if not origin_uid:
-                return False
+                return max_r, min_r, None, None
 
             origin_hex = state.get_position(str(origin_uid))
             if not origin_hex:
-                return False
+                return max_r, min_r, None, None
 
+        return max_r, min_r, origin_hex, origin_uid
+
+    def _in_range(
+        self,
+        candidate: Any,
+        state: GameState,
+        origin_hex: Hex,
+        origin_uid: Any,
+        min_r: int | None,
+        max_r: int | None,
+    ) -> bool:
         target_hex = None
         target_uid = None
         if isinstance(candidate, Hex):
@@ -732,6 +769,23 @@ class FastTravelDestinationFilter(FilterCondition):
         origin = self._origin(state, context)
         return origin is not None and self._accepts(candidate, state, context, origin)
 
+    def bind(self, state: GameState, context: dict) -> Callable[[Any], bool]:
+        # A hex selection checks every board tile; the per-unit part of the
+        # rule is the same for all of them, so it runs once, on first use.
+        origin: tuple[str, Hex, str, list[str]] | None | object = _UNSET
+
+        def check(candidate: Any) -> bool:
+            nonlocal origin
+            if not isinstance(candidate, Hex):
+                return False
+            if origin is _UNSET:
+                origin = self._origin(state, context)
+            return origin is not None and self._accepts(
+                candidate, state, context, origin  # type: ignore[arg-type]
+            )
+
+        return check
+
     def destinations(self, state: GameState, context: dict) -> list[Hex]:
         """Every board hex ``apply`` accepts, in board order.
 
@@ -743,9 +797,7 @@ class FastTravelDestinationFilter(FilterCondition):
             return []
         return [h for h in state.board.tiles if self._accepts(h, state, context, origin)]
 
-    def _origin(
-        self, state: GameState, context: dict
-    ) -> tuple[str, Hex, str, list[str]] | None:
+    def _origin(self, state: GameState, context: dict) -> tuple[str, Hex, str, list[str]] | None:
         """Per-unit part of the rule: who travels, from where, to which zones."""
         uid = self.unit_id or state.current_actor_id
         if not uid:

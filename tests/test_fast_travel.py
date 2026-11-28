@@ -517,4 +517,6 @@ def test_destinations_matches_apply_on_every_tile():
         expected = [h for h in state.board.tiles if flt.apply(h, state, {})]
 
         assert flt.destinations(state, {}) == expected
+        check = flt.bind(state, {})
+        assert [h for h in state.board.tiles if check(h)] == expected
         assert expected, "fixture should offer at least one destination"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
@@ -35,6 +36,12 @@ class FilterCondition(BaseModel):
         Candidate can be a UnitID (str) or a Hex.
         """
         raise NotImplementedError
+
+    def bind(self, state: GameState, context: dict) -> Callable[[Any], bool]:
+        """``apply`` for one pass over many candidates of the same state and
+        context. Filters whose candidate-independent work is costly override
+        this to do that work once per pass."""
+        return lambda candidate: self.apply(candidate, state, context)
 
 
 @lru_cache(maxsize=1)

@@ -685,7 +685,10 @@ class HeuristicAgent:
             except (AttributeError, KeyError, TypeError, ValueError):
                 return fallback
 
-        scores = [self._position_score(state, destination, team) for destination in destinations]
+        enemies = self._enemy_positions(state, team)
+        scores = [
+            self._position_score(state, destination, team, enemies) for destination in destinations
+        ]
         legal_scores = [score for score in scores if score is not None]
         if not legal_scores:
             return fallback
@@ -782,7 +785,15 @@ class HeuristicAgent:
             return 0.0
         return self._position_score(state, destination, team) or 0.0
 
-    def _position_score(self, state: GameState, destination: Hex, team: TeamColor) -> float | None:
+    def _position_score(
+        self,
+        state: GameState,
+        destination: Hex,
+        team: TeamColor,
+        enemies: list[Any] | None = None,
+    ) -> float | None:
+        """``enemies``: ``_enemy_positions(state, team)``, when scoring many
+        destinations of one state."""
         zid = self._zone_of(state, destination)
         if zid is None:
             return None
@@ -799,7 +810,8 @@ class HeuristicAgent:
         # distance ignores terrain, so it stays a sub-unit tie-breaker: the
         # zone-push term (x10) dominates and it never trades a better zone for a
         # few hexes. Adjacent -> ~1.0 pull; distances of ten or more -> no pull.
-        enemies = self._enemy_positions(state, team)
+        if enemies is None:
+            enemies = self._enemy_positions(state, team)
         approach = 0.0
         if enemies:
             topology = get_topology_service()

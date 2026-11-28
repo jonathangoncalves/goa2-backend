@@ -17,26 +17,40 @@ class _Contract(BaseModel, Generic[VersionT]):
 
     @model_validator(mode="after")
     def _all_numbers_are_finite(self) -> _Contract[VersionT]:
-        def check(value: object) -> None:
+        # Runs for every contract built while reading a dataset (tens of
+        # millions of values per game), so it walks an explicit stack and
+        # handles the exact JSON types inline; anything else takes the
+        # original isinstance checks, in the original order.
+        stack: list[object] = list(self.__dict__.values())
+        pop, extend = stack.pop, stack.extend
+        while stack:
+            value = pop()
+            kind = type(value)
+            if kind is str or kind is int or kind is bool or value is None:
+                continue
+            if kind is float:
+                if not math.isfinite(value):  # type: ignore[arg-type]
+                    raise ValueError("serialized contract numbers must be finite")
+                continue
+            if kind is dict:
+                extend(value.values())  # type: ignore[attr-defined]
+                continue
+            if kind is list or kind is tuple:
+                extend(value)  # type: ignore[arg-type]
+                continue
             if isinstance(value, float) and not math.isfinite(value):
                 raise ValueError("serialized contract numbers must be finite")
             if isinstance(value, _Contract):
                 # Nested contracts run this validator when they are built.
                 # Re-walking their complete subtrees at every parent level made
                 # graph observation construction quadratic in nesting depth.
-                return
+                continue
             if isinstance(value, BaseModel):
-                for field_value in value.__dict__.values():
-                    check(field_value)
+                extend(value.__dict__.values())
             elif isinstance(value, dict):
-                for field_value in value.values():
-                    check(field_value)
+                extend(value.values())
             elif isinstance(value, (tuple, list)):
-                for field_value in value:
-                    check(field_value)
-
-        for item in self.__dict__.values():
-            check(item)
+                extend(value)
         return self
 
 

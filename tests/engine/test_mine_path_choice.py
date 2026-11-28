@@ -218,3 +218,22 @@ def test_single_mine_path_no_choice():
 
     assert state.entity_locations[BoardEntityID("hero_a")] == Hex(q=2, r=-2, s=0)
     assert BoardEntityID("mine_1") not in state.entity_locations
+
+
+def test_mine_path_choice_accepts_the_selection_value_of_its_option():
+    """Bots answer with selection_value(option): the integer form of a numeric id."""
+    from goa2.domain.input import InputOption, selection_value
+
+    state = _make_diamond_state()
+    push_steps(state, [MoveSequenceStep(range_val=3)])
+    process_stack(state)
+    state.execution_stack[-1].pending_input = {"selection": {"q": 2, "r": -1, "s": -1}}
+    req = process_stack(state).input_request
+    assert req["type"] == "SELECT_OPTION"
+
+    value = selection_value(InputOption(id=req["options"][0]["id"], text=""))
+    assert value == 0
+    state.execution_stack[-1].pending_input = {"selection": value}
+    process_stack(state)
+
+    assert state.entity_locations[BoardEntityID("hero_a")] == Hex(q=2, r=-1, s=-1)

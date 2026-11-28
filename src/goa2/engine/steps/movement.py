@@ -694,7 +694,9 @@ class MinePathChoiceStep(GameStep):
             return StepResult(is_finished=True)
 
         if self.pending_input:
-            selection = self.pending_input.get("selection")
+            # str(): bots submit the integer that selection_value() derives from
+            # a numeric option id, clients submit the id string itself.
+            selection = str(self.pending_input.get("selection"))
             for idx, opt in enumerate(mine_options):
                 if selection == str(idx):
                     context[self.output_key] = list(opt.mine_ids)

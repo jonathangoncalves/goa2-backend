@@ -12,6 +12,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from automata.search.ismcts.root_parallel import (
+    prewarm_search_pool,
+    search_workers,
+    shutdown_search_pool,
+)
 from goa2.bootstrap import register_all_effects
 from goa2.draft.errors import DraftError
 from goa2.server.bots import cancel_all_bot_tasks, start_bot_lifecycle
@@ -102,9 +107,11 @@ async def lifespan(app: FastAPI):
     # Background, never awaited: a worker takes seconds to spawn, and blocking
     # startup on it would delay every restart to spare the first rewind.
     # Off by default under tests, which build hundreds of apps.
-    warmup_task = (
-        asyncio.create_task(prewarm_heavy_pool())
-        if os.environ.get("GOA2_PREWARM_WORKERS", "1") != "0"
+    prewarm = os.environ.get("GOA2_PREWARM_WORKERS", "1") != "0"
+    warmup_task = asyncio.create_task(prewarm_heavy_pool()) if prewarm else None
+    search_warmup = (
+        asyncio.create_task(asyncio.to_thread(prewarm_search_pool))
+        if prewarm and search_workers() > 1
         else None
     )
     try:
@@ -118,13 +125,15 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-        if warmup_task is not None:
-            warmup_task.cancel()
-            with suppress(asyncio.CancelledError, Exception):
-                await warmup_task
+        for warmup in (warmup_task, search_warmup):
+            if warmup is not None:
+                warmup.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await warmup
         # Pool teardown stays last so neither bot draining nor worker prewarm
         # can race a closed executor.
         shutdown_heavy_pool()
+        shutdown_search_pool()
 
 
 def _configure_logging() -> None:

@@ -26,6 +26,8 @@ from automata.search.continuation import (
 from automata.search.contracts import LeafEvaluator, LeafMode, SearchPolicy
 from automata.search.fallback import FallbackLeafEvaluator, FallbackSearchPolicy
 from automata.search.heuristic import HeuristicLeafEvaluator, HeuristicPrior
+from automata.search.ismcts.root_parallel import RootParallelStrategy, search_workers
+from automata.search.ismcts.strategy import ISMCTSStrategy
 from goa2.domain.state import GameState
 from goa2.server.bot_models import BotSpec, SearchSettings
 
@@ -174,6 +176,25 @@ def agent_for_spec(
             if settings.policy_source == "learned"
             else AgentContinuationPolicy(policy)
         )
+        workers = search_workers()
+        if workers > 1 and settings.artifact is None:
+            # Classic heuristic search: each decision is searched by several
+            # processes at once (see automata.search.ismcts.root_parallel).
+            local = ISMCTSStrategy(
+                environment_policy=policy,
+                config=config,
+                prior=prior,
+                leaf_evaluator=leaf,
+                continuation_policy=continuation,
+            )
+            return ISMCTSAgent(
+                config,
+                environment_policy=policy,
+                prior=prior,
+                leaf_evaluator=leaf,
+                continuation_policy=continuation,
+                strategy=RootParallelStrategy(config=config, workers=workers, local=local),
+            )
         return ISMCTSAgent(
             config,
             environment_policy=policy,

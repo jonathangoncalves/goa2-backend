@@ -308,10 +308,13 @@ def _state_fingerprint(state: GameState) -> bytes:
     return hashlib.blake2b(payload, digest_size=16).digest()
 
 
-def _decision_fingerprint(state: GameState, decision: DecisionDescriptor) -> tuple[object, ...]:
+def _decision_fingerprint(
+    state: GameState, decision: DecisionDescriptor, state_fingerprint: bytes | None = None
+) -> tuple[object, ...]:
+    """``state_fingerprint``: ``_state_fingerprint(state)`` when already known."""
     request = decision.request
     return (
-        _state_fingerprint(state),
+        state_fingerprint if state_fingerprint is not None else _state_fingerprint(state),
         decision.kind,
         str(decision.hero.id) if decision.hero is not None else None,
         request.id if request is not None else None,
@@ -501,6 +504,10 @@ class _Simulator:
         resp = pending
         seen_planning: set[tuple[object, ...]] = set()
         seen_environment_inputs: set[tuple[object, ...]] = set()
+        # _state_fingerprint(self.state) when it is already known for the state
+        # as it is now. Serializing the state is the costliest part of these
+        # guards, and consecutive checks often see the same state.
+        known_fingerprint: bytes | None = None
         while True:
             self._check_advance_budget()
             if action_boundary is not None and resp is None:
@@ -518,10 +525,15 @@ class _Simulator:
                     # Non-owned commit (teammate or opponent) = hidden sample
                     # via the default policy so it never becomes a root.
                     planning_fingerprint = (
-                        _state_fingerprint(self.state),
+                        (
+                            known_fingerprint
+                            if known_fingerprint is not None
+                            else _state_fingerprint(self.state)
+                        ),
                         str(hero.id),
                         second_card_window,
                     )
+                    known_fingerprint = None
                     self._record_transition("planning")
                     if planning_fingerprint in seen_planning:
                         raise self.progression_error(
@@ -544,7 +556,12 @@ class _Simulator:
                     continue
                 # All committed: fall through to advance the resolution stack.
 
-            before = _state_fingerprint(self.state)
+            before = (
+                known_fingerprint
+                if known_fingerprint is not None
+                else _state_fingerprint(self.state)
+            )
+            known_fingerprint = None
             self._record_transition("session")
             if action_boundary is None:
                 result = self.session.advance(resp)
@@ -581,6 +598,9 @@ class _Simulator:
                 # resolve with the default policy and keep advancing.
                 decision = DecisionDescriptor("INPUT", request=request)
                 input_fingerprint = _decision_fingerprint(self.state, decision)
+                # The policy only reads the state; the response is applied by
+                # the next session.advance.
+                known_fingerprint = cast(bytes, input_fingerprint[0])
                 self._record_transition("input", decision)
                 if input_fingerprint in seen_environment_inputs:
                     raise self.progression_error("repeated environment input decision", decision)
@@ -588,11 +608,10 @@ class _Simulator:
                 selection = self.environment_policy.choose_input(self.state, request)
                 resp = InputResponse(request_id=request.id, selection=selection)
                 continue
-            if (
-                result.result_type == SessionResultType.ACTION_COMPLETE
-                and before == _state_fingerprint(self.state)
-            ):
-                raise self.progression_error("unchanged ACTION_COMPLETE")
+            if result.result_type == SessionResultType.ACTION_COMPLETE:
+                known_fingerprint = _state_fingerprint(self.state)
+                if before == known_fingerprint:
+                    raise self.progression_error("unchanged ACTION_COMPLETE")
             # ACTION_COMPLETE / PHASE_CHANGED: keep advancing.
 
     # -- root anchoring ---------------------------------------------------- #
@@ -669,6 +688,9 @@ class _Simulator:
         result: SessionResult | None = None
         decisions = 0
         seen_decisions: set[tuple[object, ...]] = set()
+        # _state_fingerprint(self.state) when already known for the state as it
+        # is now (see advance()).
+        known_fingerprint: bytes | None = None
 
         if decision.kind == "CARD":
             hero = decision.hero
@@ -717,6 +739,9 @@ class _Simulator:
                     assert request is not None
                     current = DecisionDescriptor("INPUT", request=request)
                     fingerprint = _decision_fingerprint(self.state, current)
+                    # Choosing the response only reads the state; the next
+                    # session.advance applies it.
+                    known_fingerprint = cast(bytes, fingerprint[0])
                     if fingerprint in seen_decisions:
                         raise self.progression_error(
                             "repeated stable-transition input decision",
@@ -753,7 +778,7 @@ class _Simulator:
                     hero=hero,
                     can_finish_planning=planning_open_for_second_card(self.state, HeroID(hero.id)),
                 )
-                fingerprint = _decision_fingerprint(self.state, current)
+                fingerprint = _decision_fingerprint(self.state, current, known_fingerprint)
                 if fingerprint in seen_decisions:
                     raise self.progression_error(
                         "repeated stable-transition planning decision",
@@ -770,7 +795,8 @@ class _Simulator:
                 seen_decisions.add(fingerprint)
                 decisions += 1
                 self._check_advance_budget()
-                before = _state_fingerprint(self.state)
+                before = cast(bytes, fingerprint[0])
+                known_fingerprint = None
                 if self._is_owned_hero(hero):
                     latest_owned_owner = str(hero.id)
                     legal = tuple(legal_keys(current))
@@ -810,33 +836,36 @@ class _Simulator:
                             planning.card,
                             stop_before_step=stop_before_step,
                         )
-                if (
-                    result.result_type is SessionResultType.ACTION_COMPLETE
-                    and before == _state_fingerprint(self.state)
-                ):
-                    raise self.progression_error(
-                        "unchanged stable-transition planning ACTION_COMPLETE",
-                        current,
-                        forced_decisions=decisions,
-                    )
+                if result.result_type is SessionResultType.ACTION_COMPLETE:
+                    known_fingerprint = _state_fingerprint(self.state)
+                    if before == known_fingerprint:
+                        raise self.progression_error(
+                            "unchanged stable-transition planning ACTION_COMPLETE",
+                            current,
+                            forced_decisions=decisions,
+                        )
                 continue
 
             self._check_advance_budget()
-            before = _state_fingerprint(self.state)
+            before = (
+                known_fingerprint
+                if known_fingerprint is not None
+                else _state_fingerprint(self.state)
+            )
+            known_fingerprint = None
             self._record_transition("session")
             result = self.session.advance(
                 response,
                 stop_before_step=stop_before_step,
             )
             response = None
-            if (
-                result.result_type is SessionResultType.ACTION_COMPLETE
-                and before == _state_fingerprint(self.state)
-            ):
-                raise self.progression_error(
-                    "unchanged stable-transition ACTION_COMPLETE",
-                    forced_decisions=decisions,
-                )
+            if result.result_type is SessionResultType.ACTION_COMPLETE:
+                known_fingerprint = _state_fingerprint(self.state)
+                if before == known_fingerprint:
+                    raise self.progression_error(
+                        "unchanged stable-transition ACTION_COMPLETE",
+                        forced_decisions=decisions,
+                    )
 
     @staticmethod
     def _selection_for_key(request: InputRequest, key: Key | None) -> Any:

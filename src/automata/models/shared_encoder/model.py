@@ -147,43 +147,51 @@ class _MessageLayer(nn.Module):
         counts = {
             kind: value.new_zeros((*value.shape[:2], 1)) for kind, value in embeddings.items()
         }
+        kinds = len(token_kinds)
         for relationship_kind, table in relationships.items():
             edge_values = edge_embeddings[relationship_kind]
-            for source_kind_index, source_kind in enumerate(token_kinds):
+            # The (source kind, target kind) pairs present, in nested-loop
+            # order: one listing per relationship kind instead of a
+            # ``valid.any()`` check (a GPU sync) for every one of the pairs.
+            sources = table.source_kind_indices[table.mask]
+            targets = table.target_kind_indices[table.mask]
+            in_range = (sources >= 0) & (sources < kinds) & (targets >= 0) & (targets < kinds)
+            codes = torch.unique(sources[in_range] * kinds + targets[in_range]).tolist()
+            for code in codes:
+                source_kind_index, target_kind_index = divmod(code, kinds)
+                source_kind = token_kinds[source_kind_index]
+                target_kind = token_kinds[target_kind_index]
                 source = embeddings[source_kind]
-                for target_kind_index, target_kind in enumerate(token_kinds):
-                    valid = (
-                        table.mask
-                        & (table.source_kind_indices == source_kind_index)
-                        & (table.target_kind_indices == target_kind_index)
-                    )
-                    if not valid.any():
-                        continue
-                    source_values, source_valid = safe_gather(
-                        source,
-                        table.source_indices,
-                        valid,
-                        source_mask=token_tables[source_kind].mask,
-                    )
-                    target_values, endpoint_valid = safe_gather(
-                        embeddings[target_kind],
-                        table.target_indices,
-                        source_valid,
-                        source_mask=token_tables[target_kind].mask,
-                    )
-                    message = self.messages[relationship_kind](
-                        torch.cat((source_values, target_values, edge_values), dim=-1)
-                    )
-                    message = torch.where(
-                        endpoint_valid.unsqueeze(-1), message, torch.zeros_like(message)
-                    )
-                    self._scatter_add(
-                        totals[target_kind],
-                        counts[target_kind],
-                        message,
-                        table.target_indices,
-                        endpoint_valid,
-                    )
+                valid = (
+                    table.mask
+                    & (table.source_kind_indices == source_kind_index)
+                    & (table.target_kind_indices == target_kind_index)
+                )
+                source_values, source_valid = safe_gather(
+                    source,
+                    table.source_indices,
+                    valid,
+                    source_mask=token_tables[source_kind].mask,
+                )
+                target_values, endpoint_valid = safe_gather(
+                    embeddings[target_kind],
+                    table.target_indices,
+                    source_valid,
+                    source_mask=token_tables[target_kind].mask,
+                )
+                message = self.messages[relationship_kind](
+                    torch.cat((source_values, target_values, edge_values), dim=-1)
+                )
+                message = torch.where(
+                    endpoint_valid.unsqueeze(-1), message, torch.zeros_like(message)
+                )
+                self._scatter_add(
+                    totals[target_kind],
+                    counts[target_kind],
+                    message,
+                    table.target_indices,
+                    endpoint_valid,
+                )
         updated: dict[str, Tensor] = {}
         for kind, values in embeddings.items():
             aggregate = totals[kind] / counts[kind].clamp_min(1)

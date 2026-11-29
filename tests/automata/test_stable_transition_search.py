@@ -76,6 +76,19 @@ def test_stable_transition_card_edges_reach_real_boundary_on_every_visit() -> No
         assert context.boundary.actor_id is not None
 
 
+class _FastestCardFirst(HeuristicAgent):
+    """Environment that plays its highest-initiative card, so the foreign hero
+    acts before the searching one whatever the heuristic would prefer."""
+
+    def choose_planning(self, state, hero):
+        from automata.agents.contracts import PlanningDecision
+        from goa2.domain.models import StatType
+
+        return PlanningDecision.commit(
+            max(hero.hand, key=lambda card: card.get_base_stat_value(StatType.INITIATIVE))
+        )
+
+
 def test_native_learned_value_runs_real_stable_search_for_foreign_actor_privately() -> None:
     state = _state()
     hero = state.get_hero(HeroID("hero_wasp"))
@@ -96,7 +109,7 @@ def test_native_learned_value_runs_real_stable_search_for_foreign_actor_privatel
         state,
         TeamColor.RED,
         legal,
-        HeuristicAgent(4),
+        _FastestCardFirst(4),
         SearchConfig(iterations=3, leaf_mode=LeafMode.STABLE_TRANSITION, seed=9),
         root_target=RootTarget.card(
             hero_id=hero.id,

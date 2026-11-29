@@ -110,23 +110,12 @@ class HeuristicAgent:
     def choose_planning(self, state: GameState, hero: Hero) -> PlanningDecision:
         if not hero.hand:
             return PlanningDecision.pass_()
-        initiative_direction = -1 if _is_reversed_initiative(state) else 1
-
-        # Highest score; break ties by effective acting order, then rng.
+        # Highest score; ties at random. Acting first or last near enemies is
+        # situational (last lets you step away from someone closing in), so the
+        # acting order is not a tie-break.
         best = max(
             hero.hand,
-            key=lambda card: (
-                self.score_card(state, hero, card),
-                initiative_direction
-                * stats.get_computed_stat(
-                    state,
-                    hero.id,
-                    StatType.INITIATIVE,
-                    card.get_base_stat_value(StatType.INITIATIVE),
-                    performing_card=card,
-                ),
-                self._rng.random(),
-            ),
+            key=lambda card: (self.score_card(state, hero, card), self._rng.random()),
         )
         return PlanningDecision.commit(best)
 
@@ -213,7 +202,10 @@ class HeuristicAgent:
         if action == ActionType.SKILL:
             return 6.0
         if action == ActionType.MOVEMENT:
-            return 5.0 + (3.0 if nearest_enemy > 2 else 0.0)
+            # Away from the fight, moving and a skill score alike: which one is
+            # worth more depends on the hero (Gydion's or Snorri's silver card
+            # in round 1), so the search decides. Next to enemies a skill wins.
+            return 6.0 if nearest_enemy > 2 else 5.0
         return float(_ACTION_PRIORITY.get(action, 0))
 
     def _is_card_action_available(
@@ -617,13 +609,29 @@ class HeuristicAgent:
             return float(_as_int(selection_value(option)))
 
         if rt in ("DEFENSE_CARD", "SELECT_CARD_OR_PASS"):
-            # Prefer to defend (survive) rather than skip into defeat.
-            return float(_as_int(option.metadata.get("defense_value", 0)))
+            return self._defense_score(request, option)
 
         # Default: no preference between concrete options.
         return 0.0
 
     # --- scoring -----------------------------------------------------------
+    def _defense_score(self, request: InputRequest, option: Any) -> float:
+        """Not blocking (passing, or a card below the attack) means defeat, so
+        block with the card that covers the attack with the least to spare and
+        keep the stronger ones. A card that cannot block is worse than passing:
+        the hero falls either way and the card is gone. Whether to keep a card
+        for a later turn (fast travel, a second attacker, respawn) is left to
+        the search."""
+        if option.id == "PASS":
+            return 0.0
+        value = _as_int(option.metadata.get("defense_value", 0))
+        needed = request.context.get("defense_needed")
+        if not isinstance(needed, int):
+            return float(value)
+        if value < needed:
+            return -1.0
+        return 10.0 - 0.5 * (value - needed)
+
     def _action_priority(self, option: Any) -> float:
         return _ACTION_PRIORITY.get(option.metadata.get("type"), 0)
 
@@ -710,8 +718,7 @@ class HeuristicAgent:
         if card is None or attack_value is None:
             return fallback
         is_primary_attack = card.current_primary_action == ActionType.ATTACK
-        if is_primary_attack and (card.current_effect_id or card.effect_id):
-            return fallback
+        has_card_text = is_primary_attack and bool(card.current_effect_id or card.effect_id)
         if not is_primary_attack and ActionType.ATTACK not in card.current_secondary_actions:
             return fallback
 
@@ -736,7 +743,11 @@ class HeuristicAgent:
                         target_scores.append(self._unit_id_score(state, target_id, source.team))
 
         if not target_scores:
+            # Nothing to hit: the attack would end the turn like a hold. This
+            # holds for attacks with card text too (planning already skips them).
             return float(_ACTION_PRIORITY[ActionType.HOLD])
+        if has_card_text:
+            return fallback
         return fallback + attack_value / 10.0 + max(target_scores) / 10.0
 
     def _acting_team(self, state: GameState, request: InputRequest) -> TeamColor:

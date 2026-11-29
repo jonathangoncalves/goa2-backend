@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import automata.agents.heuristic_agent as heuristic_module
@@ -31,14 +33,18 @@ from goa2.engine.setup import GameSetup
 
 
 def _new_game() -> tuple[GameState, Hero]:
+    return _new_game_with("Xargatha")
+
+
+def _new_game_with(name: str) -> tuple[GameState, Hero]:
     state = GameSetup.create_game(
         map_path=DEFAULT_MAP,
-        red_heroes=["Xargatha"],
+        red_heroes=[name],
         blue_heroes=["Arien"],
         game_type="QUICK",
         seed=1,
     )
-    hero = state.get_hero(HeroID("hero_xargatha"))
+    hero = state.get_hero(HeroID(f"hero_{name.lower()}"))
     assert hero is not None
     return state, hero
 
@@ -94,7 +100,6 @@ def test_initial_xargatha_targetless_attacks_are_interpreted_as_secondary_moveme
 
     assert attack_scores == pytest.approx([charm_score, charm_score])
     assert all(score < charm_score for score in attack_scores)
-    assert agent.choose_planning(state, xargatha).card.id == "charm"
 
 
 @pytest.mark.parametrize("card_id", ["threatening_slash", "cleave"])
@@ -567,3 +572,59 @@ def test_attack_dodge_risk_is_invariant_to_hidden_commitment_from_level_two_base
     second_score = agent.score_card(state, xargatha, attack)
 
     assert baseline_score == first_score == second_score
+
+
+def test_away_from_the_fight_moving_and_a_skill_score_alike() -> None:
+    """Which is worth more in round 1 depends on the hero (Gydion's or Snorri's
+    silver skill), so the heuristic leaves it to the search."""
+    state, xargatha = _new_game()
+    agent = HeuristicAgent()
+
+    assert agent.score_card(state, xargatha, _card(xargatha, "charm")) == agent.score_card(
+        state, xargatha, _card(xargatha, "stone_gaze")
+    )
+
+
+def test_targetless_attack_with_card_text_scores_like_a_hold() -> None:
+    """The bot must not pick an attack that cannot hit anything over moving."""
+    state, silverarrow = _new_game_with("Silverarrow")
+    card = _card(silverarrow, "shoot_and_scoot")
+    silverarrow.current_turn_card = card
+    state.current_actor_id = silverarrow.id
+    option = SimpleNamespace(metadata={"type": ActionType.ATTACK, "value": 3})
+
+    score = HeuristicAgent()._basic_attack_score(
+        state, option, str(silverarrow.id), str(silverarrow.id), fallback=5.0
+    )
+
+    assert score == 0.0
+
+
+def _defense_request(needed: int, values: dict[str, int]):
+    from goa2.domain.input import InputOption, InputRequestType, create_input_request
+
+    options = [
+        InputOption(id=card_id, text=card_id, metadata={"defense_value": value})
+        for card_id, value in values.items()
+    ]
+    options.append(InputOption(id="PASS", text="PASS"))
+    return create_input_request(
+        request_type=InputRequestType.SELECT_CARD_OR_PASS,
+        player_id="hero_xargatha",
+        prompt="Defend",
+        options=options,
+        defense_needed=needed,
+    )
+
+
+def test_defense_blocks_with_the_card_that_covers_the_attack_with_least_to_spare() -> None:
+    state, _ = _new_game()
+    request = _defense_request(4, {"weak": 3, "exact": 4, "strong": 6})
+    assert HeuristicAgent().choose_input(state, request) == "exact"
+
+
+def test_defense_passes_when_no_card_can_block() -> None:
+    """Defending below the attack still means defeat, and loses the card."""
+    state, _ = _new_game()
+    request = _defense_request(7, {"weak": 3, "strong": 6})
+    assert HeuristicAgent().choose_input(state, request) == "PASS"

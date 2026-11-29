@@ -27,6 +27,19 @@ from goa2.domain.types import HeroID
 from goa2.engine.setup import GameSetup
 
 
+class _FastestCardFirst(HeuristicAgent):
+    """Environment that plays its highest-initiative card, so the foreign hero
+    acts before the searching one whatever the heuristic would prefer."""
+
+    def choose_planning(self, state, hero):
+        from automata.agents.contracts import PlanningDecision
+        from goa2.domain.models import StatType
+
+        return PlanningDecision.commit(
+            max(hero.hand, key=lambda card: card.get_base_stat_value(StatType.INITIATIVE))
+        )
+
+
 def test_published_native_artifact_drives_policy_and_completed_transition_values(
     tmp_path: Path,
 ) -> None:
@@ -106,7 +119,7 @@ def test_published_native_artifact_drives_policy_and_completed_transition_values
         state,
         TeamColor.RED,
         legal,
-        HeuristicAgent(4),
+        _FastestCardFirst(4),
         SearchConfig(iterations=3, leaf_mode=LeafMode.STABLE_TRANSITION, seed=9),
         prior=LearnedSearchPolicy(recording),
         root_target=RootTarget.card(hero_id=hero.id, owned_hero_ids=frozenset({hero.id})),

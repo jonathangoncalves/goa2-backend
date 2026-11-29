@@ -58,14 +58,45 @@ def _agent(
         continuation_policy=continuation,
         evidence_z=PROD_EVIDENCE_Z,
     )
-    return ISMCTSAgent(
-        config,
-        environment_policy=policy,
-        prior=prior,
-        leaf_evaluator=leaf,
-        continuation_policy=continuation,
-        strategy=strategy,
+    return _FallBack(
+        ISMCTSAgent(
+            config,
+            environment_policy=policy,
+            prior=prior,
+            leaf_evaluator=leaf,
+            continuation_policy=continuation,
+            strategy=strategy,
+        ),
+        policy,
     )
+
+
+class _FallBack:
+    """Like the server: a search that completes no simulation in time falls
+    back to the heuristic for that decision."""
+
+    def __init__(self, agent: Any, policy: Any) -> None:
+        self._agent = agent
+        self._policy = policy
+        self.fallbacks = 0
+
+    def choose_planning(self, state: Any, hero: Any, **kwargs: Any) -> Any:
+        from automata.search.ismcts.engine import SearchDeadlineExceeded
+
+        try:
+            return self._agent.choose_planning(state, hero, **kwargs)
+        except SearchDeadlineExceeded:
+            self.fallbacks += 1
+            return self._policy.choose_planning(state, hero)
+
+    def choose_input(self, state: Any, request: Any, **kwargs: Any) -> Any:
+        from automata.search.ismcts.engine import SearchDeadlineExceeded
+
+        try:
+            return self._agent.choose_input(state, request, **kwargs)
+        except SearchDeadlineExceeded:
+            self.fallbacks += 1
+            return self._policy.choose_input(state, request, **kwargs)
 
 
 def play(job: tuple[Any, ...]) -> dict[str, Any]:
@@ -113,9 +144,14 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
             "model_is_red": model_is_red,
             "error": f"{type(exc).__name__}: {exc}"[:300],
         }
+    fallbacks = {"model": 0, "material": 0}
+    for hero in (h for team in state.teams.values() for h in team.heroes):
+        side = "model" if hero.team == model_team else "material"
+        fallbacks[side] += agents[str(hero.id)].fallbacks
     return {
         "seed": seed,
         "model_is_red": model_is_red,
+        "fallbacks": fallbacks,
         "heroes": heroes,
         "winner": result.winner_side,
         "model_won": None if result.winner_side is None else result.winner_side == model_team.value,

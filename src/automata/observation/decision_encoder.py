@@ -166,12 +166,8 @@ def _input_candidate(
                 raise ValueError("card candidate is hidden or has no visible graph reference")
             target = card_fallback_ref
         identity = CardCandidateID(schema_version=1, card_id=option.id)
-    elif request_type in _UNIT:
-        target = units.get(option.id)
-        if target is None:
-            raise ValueError("unit candidate has no graph reference")
-        identity = UnitCandidateID(schema_version=1, unit_id=option.id)
-    elif request_type == InputRequestType.SELECT_UNIT_OR_TOKEN:
+    elif request_type in _UNIT or request_type == InputRequestType.SELECT_UNIT_OR_TOKEN:
+        # Unit requests can offer tokens too (Wuk picking which trees to clear).
         target = units.get(option.id)
         if target is not None:
             identity = UnitCandidateID(schema_version=1, unit_id=option.id)

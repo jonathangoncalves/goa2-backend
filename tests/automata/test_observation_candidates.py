@@ -228,7 +228,13 @@ def test_context_shaped_nonbranchable_requests_fail_closed(request_type: InputRe
         _encode(state, Decision("INPUT", request=request), ["private-upgrade"])
 
 
-def test_unit_or_token_candidates_use_distinct_durable_types_and_graph_refs() -> None:
+@pytest.mark.parametrize(
+    "request_type", [InputRequestType.SELECT_UNIT_OR_TOKEN, InputRequestType.SELECT_UNIT]
+)
+def test_unit_or_token_candidates_use_distinct_durable_types_and_graph_refs(
+    request_type: InputRequestType,
+) -> None:
+    """SELECT_UNIT can offer tokens too: Wuk picks which of his trees to clear."""
     state = _state()
     token = next(token for supply in state.token_pool.values() for token in supply)
     token_hex = next(
@@ -238,7 +244,7 @@ def test_unit_or_token_candidates_use_distinct_durable_types_and_graph_refs() ->
     )
     state.place_entity(token.id, token_hex)
     token_id = str(token.id)
-    request = _request(InputRequestType.SELECT_UNIT_OR_TOKEN, ["hero_wasp", token_id])
+    request = _request(request_type, ["hero_wasp", token_id])
 
     observation = _encode(state, Decision("INPUT", request=request))
     candidates = _candidates(observation)

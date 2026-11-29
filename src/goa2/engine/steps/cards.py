@@ -29,6 +29,7 @@ from goa2.domain.types import BoardEntityID, HeroID, UnitID
 from goa2.engine import rules
 from goa2.engine.filters_hex import RangeFilter
 from goa2.engine.filters_units import ExcludeIdentityFilter, ImmunityFilter, UnitTypeFilter
+from goa2.engine.probe import choice_does_something, probing
 from goa2.engine.stats import get_computed_stat
 from goa2.engine.steps.base import GameStep, StepResult
 
@@ -828,6 +829,17 @@ class ResolveCardStep(GameStep):
                         "text": f"Secondary: {action_type.name} ({c_text})",
                     }
                 )
+
+        if not self.pending_input and probing() <= 0:
+            # Rules: no attack or skill whose first required choice has nothing
+            # to pick (see goa2.engine.probe). Only checked when offering.
+            offered = [
+                option
+                for option in options
+                if option["type"] not in (ActionType.ATTACK, ActionType.SKILL)
+                or choice_does_something(state, self, option["id"])
+            ]
+            options = offered
 
         if self.pending_input:
             choice_id = self.pending_input.get("selection")
@@ -2111,6 +2123,21 @@ class PerformCardActionStep(GameStep):
                     options=options,
                 ),
             )
+
+        if not self.pending_input and probing() <= 2:
+            # Rules: no attack or skill whose first required choice has nothing
+            # to pick (see goa2.engine.probe). Only checked when offering.
+            offered = [
+                option
+                for option in options
+                if option["type"] not in (ActionType.ATTACK, ActionType.SKILL)
+                or choice_does_something(state, self, option["id"])
+            ]
+            if options and not offered:
+                # Nothing on this card can be performed (a spell whose every
+                # action lacks a target): the action stops here.
+                return StepResult(is_finished=True, abort_action=True)
+            options = offered
 
         if self.pending_input:
             choice_id = self.pending_input.get("selection")

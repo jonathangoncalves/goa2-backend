@@ -241,6 +241,8 @@ def _option_ids(result) -> list[str]:
 
 def test_menu_offers_all_actions_except_defense() -> None:
     state = _state()
+    # Adjacent, so the attack has a target and is offered.
+    state.place_entity("hero_enemy", Hex(q=1, r=0, s=-1))
     result = _run_perform(state, _card("enemy_attack_card"))
 
     ids = _option_ids(result)
@@ -258,6 +260,8 @@ def test_menu_routed_to_performer() -> None:
 
 def test_invalid_action_rerequests_the_same_menu() -> None:
     state = _state()
+    # Adjacent, so the attack has a target and is offered.
+    state.place_entity("hero_enemy", Hex(q=1, r=0, s=-1))
     first = _run_perform(state, _card("enemy_attack_card"))
     assert first.input_request is not None
     expected_options = _option_ids(first)
@@ -294,6 +298,8 @@ def test_primary_defense_card_offers_only_non_defense_options() -> None:
 def test_attack_value_computed_with_performer_stats() -> None:
     """Card attack 3 + performer's +1 ATTACK item = menu shows 4."""
     state = _state()
+    # Adjacent, so the attack has a target and is offered.
+    state.place_entity("hero_enemy", Hex(q=1, r=0, s=-1))
     actor = state.get_hero("hero_actor")
     actor.items[StatType.ATTACK] = 1
 

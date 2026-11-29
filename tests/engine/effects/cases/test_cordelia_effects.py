@@ -693,11 +693,15 @@ def test_jinx_does_not_offer_move_when_cordelia_has_no_legal_space() -> None:
 
 def _witching_state(*, enemy_at=(2, 0, -2), attack_item: int = 0):
     attack_card = hero_card("Cordelia", "bewitch")
+    q, r, s = enemy_at
     state = (
         EffectScenarioBuilder()
         .with_hexes(_hex_disk(6))
         .red_hero("hero_cordelia", at=(0, 0, 0))
         .blue_hero("enemy", at=enemy_at, current_card=attack_card)
+        # Bewitch targets an adjacent unit; an attack with no target is not
+        # offered at all, so give it one.
+        .red_minion("red_minion", at=(q, r + 1, s - 1))
         .with_actor("enemy")
         .build()
     )

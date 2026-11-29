@@ -290,7 +290,9 @@ def test_third_wish_resolves_selected_spell_before_team_victory() -> None:
 
 
 @pytest.mark.effect_flow
-def test_third_wish_wins_after_selected_spell_fizzles() -> None:
+def test_third_wish_wins_even_when_the_prepared_spell_cannot_be_cast() -> None:
+    """Power Word Kill would fizzle on the blocker, so it is not castable; the
+    Wish still counts and the third one still wins."""
     state, gydion = _state()
     _prepare(gydion, "power_word_kill")
     enemy = state.get_hero("hero_enemy")
@@ -300,15 +302,6 @@ def test_third_wish_wins_after_selected_spell_fizzles() -> None:
     gydion.wish_cast_count = 2
     push_steps(state, _wish_steps(state, gydion))
 
-    spell_choice = process_stack(state)
-    assert spell_choice.input_request is not None
-    assert spell_choice.input_request.request_type == InputRequestType.SELECT_CARD
-    assert [option.id for option in spell_choice.input_request.options] == ["power_word_kill"]
-    state.execution_stack[-1].pending_input = {"selection": "power_word_kill"}
-    action = process_stack(state)
-    assert action.input_request is not None
-    assert action.input_request.request_type == InputRequestType.CHOOSE_ACTION
-    state.execution_stack[-1].pending_input = {"selection": "SKILL"}
     result = process_stack(state)
 
     assert result.input_request is None

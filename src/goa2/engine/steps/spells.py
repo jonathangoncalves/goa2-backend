@@ -8,15 +8,23 @@ from typing import Any, ClassVar
 from pydantic import Field
 
 from goa2.domain.events import GameEvent, GameEventType
-from goa2.domain.input import InputOption, InputRequestType, create_input_request
+from goa2.domain.input import InputOption, InputRequest, InputRequestType, create_input_request
 from goa2.domain.models import CardState, SpellCard, StepType
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID
 from goa2.engine.effect_manager import EffectManager
+from goa2.engine.probe import choice_does_something, probing
 from goa2.engine.steps.base import GameStep, StepResult
 from goa2.engine.steps.cards import PerformCardActionStep
 
 WISH_CAST_COUNTED_CASTER_KEY = "wish_cast_counted_caster_id"
+
+
+def _spell_does_more(request: InputRequest) -> bool:
+    """Casting a spell only to hold or clear spends it for nothing."""
+    if request.request_type is not InputRequestType.CHOOSE_ACTION:
+        return True
+    return any(option.id not in ("HOLD", "CLEAR") for option in request.options)
 
 
 class CastSpellStep(GameStep):
@@ -59,6 +67,17 @@ class CastSpellStep(GameStep):
         eligible = [spell for spell in owner.spellbook if spell.id in allowed]
         if not eligible:
             return StepResult(is_finished=True)
+        if self.pending_input is None and probing() <= 1:
+            # A spell whose first required choice has nothing to pick (an
+            # attack spell with no target) cannot be cast; with none castable
+            # the action cannot be taken at all (see goa2.engine.probe).
+            eligible = [
+                spell
+                for spell in eligible
+                if choice_does_something(state, self, spell.id, worth_asking=_spell_does_more)
+            ]
+            if not eligible:
+                return StepResult(is_finished=True, abort_action=True)
 
         selected = None
         if self.pending_input is not None:

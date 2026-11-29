@@ -3,6 +3,7 @@ from __future__ import annotations
 from goa2.data.heroes.registry import HeroRegistry
 from goa2.domain.board import Board
 from goa2.domain.events import GameEventType
+from goa2.domain.hex import Hex
 from goa2.domain.input import InputRequestType
 from goa2.domain.models import CardState, Hero, Team, TeamColor
 from goa2.domain.models.effect import EffectScope, EffectType, Shape
@@ -31,6 +32,10 @@ def _spell_state() -> tuple[GameState, Hero]:
         },
         current_actor_id=gydion.id,
     )
+    # On the board with an adjacent opponent: a spell with nothing to do (no
+    # target, no presence) is not castable.
+    state.place_entity(gydion.id, Hex(q=0, r=0, s=0))
+    state.place_entity(opponent.id, Hex(q=1, r=0, s=-1))
     return state, gydion
 
 
@@ -88,6 +93,10 @@ def test_prepare_spellbook_is_partial_idempotent_and_expires_returned_spell_effe
 
 def test_cast_spell_prompts_for_multiple_and_rejects_stale_input_without_spending() -> None:
     state, gydion = _spell_state()
+    # Magic Missile needs a target that is not adjacent.
+    far = Hero(id="hero_far", name="Far", team=TeamColor.BLUE, deck=[])
+    state.teams[TeamColor.BLUE].heroes.append(far)
+    state.place_entity(far.id, Hex(q=2, r=0, s=-2))
     allowed = ["shocking_grasp", "magic_missile", "expeditious_retreat"]
     _prepare(gydion, *allowed)
     push_steps(state, [CastSpellStep(allowed_spell_ids=allowed)])

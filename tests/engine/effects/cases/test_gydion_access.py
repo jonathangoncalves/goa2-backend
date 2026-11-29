@@ -44,6 +44,8 @@ def _state(card_id: str):
         .line_board()
         .red_hero("hero_gydion", at=(0, 0, 0), current_card=card)
         .blue_hero("hero_enemy", at=(3, 0, -3))
+        # Targets near and far: an attack spell with no target is not castable.
+        .blue_minion("enemy_minion", at=(1, 0, -1))
         .with_actor("hero_gydion")
         .build()
     )
@@ -238,7 +240,10 @@ def test_new_school_primary_offers_only_its_prepared_spell_list(card_id: str) ->
     run.expect_input(InputRequestType.CHOOSE_ACTION)
     assert {option.id for option in run.latest_request.options} >= {"SKILL", "MOVEMENT", "HOLD"}
     run.choose("SKILL").expect_input(InputRequestType.SELECT_CARD)
-    assert {option.id for option in run.latest_request.options} == set(ACCESS_MAP[card_id])
+    # Dimension Door's radius is 0 until other spells leave the spellbook, so
+    # here it has no space to place Gydion and cannot be cast.
+    castable = set(ACCESS_MAP[card_id]) - {"dimension_door"}
+    assert {option.id for option in run.latest_request.options} == castable
     selected = ACCESS_MAP[card_id][0]
     run.choose(selected).expect_input(InputRequestType.CHOOSE_ACTION).choose("HOLD").finish()
 
@@ -256,3 +261,41 @@ def test_spent_allowed_spell_is_not_offered_and_outer_card_continues() -> None:
 
     assert [spell.id for spell in state.get_hero("hero_gydion").spellbook] == ["shield"]
     assert all(event.event_type != GameEventType.SPELL_CAST for event in run.events)
+
+
+def _offered_spells(state, access_card: str) -> list[str] | None:
+    effect = CardEffectRegistry.get(access_card)
+    gydion = state.get_hero("hero_gydion")
+    push_steps(state, effect.get_steps(state, gydion, gydion_card(access_card)))
+    request = process_stack(state).input_request
+    if request is None:
+        return None
+    return [option.id for option in request.options]
+
+
+@pytest.mark.effect_flow
+def test_an_attack_spell_with_no_target_cannot_be_cast() -> None:
+    """Rules: no attack without a target. Casting one spent the spell and did
+    nothing; it is no longer offered."""
+    far = _state("cantrip")
+    far.remove_entity("enemy_minion")  # only the enemy hero, 3 hexes away
+    _prepare(far, "shocking_grasp", "expeditious_retreat")
+    assert _offered_spells(far, "cantrip") == ["expeditious_retreat"]
+
+    near = _state("cantrip")
+    near.place_entity(
+        "hero_enemy",
+        near.board.get_tile(gydion_hex := near.get_position("hero_gydion")).hex.neighbor(1),
+    )
+    _prepare(near, "shocking_grasp", "expeditious_retreat")
+    assert gydion_hex is not None
+    assert set(_offered_spells(near, "cantrip") or []) == {"shocking_grasp", "expeditious_retreat"}
+
+
+@pytest.mark.effect_flow
+def test_with_no_castable_spell_the_access_card_action_stops() -> None:
+    state = _state("cantrip")
+    state.remove_entity("enemy_minion")
+    _prepare(state, "shocking_grasp")
+    assert _offered_spells(state, "cantrip") is None
+    assert state.get_card_by_id("shocking_grasp").state == CardState.SPELLBOOK

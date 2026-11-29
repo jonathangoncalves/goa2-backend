@@ -39,10 +39,18 @@ def choice_state():
         "A", TeamColor.RED, (ActionType.ATTACK, 4, {ActionType.MOVEMENT: 2, ActionType.HOLD: 0})
     )
 
+    # An adjacent enemy: an attack with no target is not offered at all.
+    enemy = Hero(id=HeroID("B"), name="B", team=TeamColor.BLUE, deck=[])
     state = GameState(
-        board=Board(), teams={TeamColor.RED: Team(color=TeamColor.RED, heroes=[hero], minions=[])}
+        board=Board(),
+        teams={
+            TeamColor.RED: Team(color=TeamColor.RED, heroes=[hero], minions=[]),
+            TeamColor.BLUE: Team(color=TeamColor.BLUE, heroes=[enemy], minions=[]),
+        },
     )
     state.move_unit(hero.id, Hex(q=0, r=0, s=0))
+    state.move_unit(enemy.id, Hex(q=1, r=0, s=-1))
+    state.current_actor_id = hero.id
     return state
 
 
@@ -108,10 +116,10 @@ def test_choose_primary_script(choice_state):
     choice_state.execution_stack[-1].pending_input = {"selection": "ATTACK"}
 
     req = process_stack(choice_state).input_request
-    assert req is None
-
-    # In a real test we'd capture stdout or check if script had side effects.
-    # For now, ensuring it runs without error (stack empty) is good.
+    # The card has no script, so the standard attack runs: it asks for a target.
+    assert req is not None
+    assert req["type"] == "SELECT_UNIT"
+    assert req["valid_options"] == ["B"]
 
 
 def test_resolve_card_no_primary():

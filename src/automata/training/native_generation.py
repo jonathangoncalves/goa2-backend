@@ -38,6 +38,7 @@ from automata.training.native_gen1 import (
     current_gen1_runtime_requirements,
     load_current_gen1_parent_artifact,
 )
+from automata.training.native_npz import NpzGameRecorder
 from automata.training.native_receipts import (
     NATIVE_COMPLETION_CONTRACT,
     NativeCompletionTarget,
@@ -457,7 +458,9 @@ class _PlayedRootRecorder:
 
     strategy_id = "native-played-root-recorder-v1"
 
-    def __init__(self, delegate: SearchStrategy, recorder: NativeDatasetRecorder) -> None:
+    def __init__(
+        self, delegate: SearchStrategy, recorder: NativeDatasetRecorder | NpzGameRecorder
+    ) -> None:
         self._delegate = delegate
         self._recorder = recorder
 
@@ -565,7 +568,7 @@ def _hero_ids(composition: tuple[str, ...]) -> tuple[str, ...]:
 def _build_agents(
     game: NativeGenerationGame,
     config: NativeGenerationConfig,
-    recorder: NativeDatasetRecorder,
+    recorder: NativeDatasetRecorder | NpzGameRecorder,
     runtime: Gen1SharedEncoderRuntime | None,
 ) -> dict[str, ISMCTSAgent]:
     agents: dict[str, ISMCTSAgent] = {}
@@ -711,6 +714,41 @@ def generate_native_game(
     )
 
 
+def generate_npz_game(
+    game: NativeGenerationGame,
+    config: NativeGenerationConfig,
+    directory: str | Path,
+    *,
+    parent_artifact_path: str | Path | None = None,
+    meta: dict[str, Any] | None = None,
+) -> NativeGenerationResult:
+    """Play one game like ``generate_native_game`` but record tensor chunks
+    (``native_npz``) instead of certified JSON; only decisive games publish."""
+    validated_game = _strict_game(game)
+    validated_config = _validate_generation_config(config)
+    map_path = _validate_game_scope(validated_game, validated_config)
+    identity = _game_identity(validated_game, validated_config)
+    runtime = _learned_runtime(validated_game, validated_config, parent_artifact_path)
+    recorder = NpzGameRecorder(directory, game=identity, meta=meta)
+    try:
+        agents = _build_agents(validated_game, validated_config, recorder, runtime)
+        outcome = run_game(
+            list(validated_game.red_composition),
+            list(validated_game.blue_composition),
+            agents,
+            map_path=str(map_path),
+            game_type=validated_game.game_type,
+            seed=validated_game.world_seed,
+            max_steps=validated_config.max_steps,
+            max_rounds=validated_config.max_rounds,
+            boundary_observer=recorder,
+        )
+    except BaseException:
+        recorder.abandon()
+        raise
+    return NativeGenerationResult(game=identity, outcome=outcome, completion_receipt=None)
+
+
 __all__ = [
     "NativeGenerationConfig",
     "NativeGenerationGame",
@@ -721,4 +759,5 @@ __all__ = [
     "NativeTeacherKind",
     "derive_native_generation_seed",
     "generate_native_game",
+    "generate_npz_game",
 ]

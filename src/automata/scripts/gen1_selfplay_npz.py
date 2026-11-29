@@ -1,0 +1,164 @@
+"""Play Gen1 self-play games over a hero pool and record them as npz tensor chunks.
+
+Each game draws its heroes from the pool and its format from ``--formats``,
+which cycles (``3v3,3v3,2v2``: two 3v3 for every 2v2, the group's mix). Games
+land in ``<out>/train/`` and ``<out>/validation/`` (held-out seeds); a game
+already there is skipped, so a run can be resumed. Without ``--parent`` the
+teacher is the heuristic search; with it, the parent model guides the search.
+
+Example:
+    PYTHONPATH=src .venv/bin/python -m automata.scripts.gen1_selfplay_npz \\
+        --out runs/gen1/g0 --games 300 --validation-games 30 --workers 14
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import get_context
+from pathlib import Path
+
+from automata.scripts.run_native_pool import (
+    DEFAULT_POOL,
+    TRAINING_SEEDS,
+    VALIDATION_SEEDS,
+    _source_identity,
+)
+from automata.search.config import SearchConfig
+from automata.search.contracts import LeafMode
+from automata.training.native_generation import (
+    NativeGenerationConfig,
+    NativeGenerationGame,
+    generate_npz_game,
+)
+from automata.training.native_splits import NativeSeedRange, NativeSplitConfig
+
+_Job = tuple[NativeGenerationGame, NativeGenerationConfig, Path, str | None]
+
+
+def _play(job: _Job) -> str:
+    import torch
+
+    from goa2.bootstrap import register_all_effects
+
+    torch.set_num_threads(1)
+    register_all_effects()
+    game, config, directory, parent = job
+    started = time.perf_counter()
+    meta = {
+        "red": list(game.red_composition),
+        "blue": list(game.blue_composition),
+        "split": game.seed_purpose,
+        "world_seed": game.world_seed,
+    }
+    result = generate_npz_game(game, config, directory, parent_artifact_path=parent, meta=meta)
+    outcome = result.outcome
+    return (
+        f"{directory.parent.name}/{directory.name}: {outcome.reason} "
+        f"{outcome.winner_side or '-'} in {outcome.rounds} rounds, "
+        f"{(time.perf_counter() - started) / 60:.1f} min"
+    )
+
+
+def _games(args: argparse.Namespace) -> list[tuple[NativeGenerationGame, Path]]:
+    pool = [hero.strip() for hero in args.pool.split(",") if hero.strip()]
+    formats = [int(item.split("v")[0]) for item in args.formats.split(",")]
+    if any(2 * size > len(pool) for size in formats):
+        raise SystemExit("the pool needs at least twice as many heroes as the biggest team")
+    planned = [(TRAINING_SEEDS[0] + args.first_seed + i, "training") for i in range(args.games)]
+    planned += [
+        (VALIDATION_SEEDS[0] + args.first_seed + i, "validation")
+        for i in range(args.validation_games)
+    ]
+    out = []
+    for index, (seed, purpose) in enumerate(planned):
+        size = formats[index % len(formats)]
+        heroes = random.Random(f"{args.namespace}:{seed}").sample(pool, 2 * size)
+        game = NativeGenerationGame(
+            world_seed=seed,
+            seed_purpose=purpose,  # type: ignore[arg-type]
+            map_id="forgotten_island",
+            game_type=args.game_type,
+            red_composition=tuple(heroes[:size]),
+            blue_composition=tuple(heroes[size:]),
+        )
+        split = "train" if purpose == "training" else "validation"
+        out.append((game, args.out / split / f"{seed:07d}-{size}v{size}"))
+    return out
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--games", type=int, default=100, help="training games")
+    parser.add_argument("--validation-games", type=int, default=10)
+    parser.add_argument("--first-seed", type=int, default=0, help="offset into both seed ranges")
+    parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--iterations", type=int, default=32, help="simulations per decision")
+    parser.add_argument("--formats", default="3v3,3v3,2v2")
+    parser.add_argument("--pool", default=DEFAULT_POOL)
+    parser.add_argument("--game-type", default="LONG", choices=("LONG", "QUICK"))
+    parser.add_argument("--max-rounds", type=int, default=40)
+    parser.add_argument("--namespace", default="gen1-npz-v1")
+    parser.add_argument("--parent", help="Gen1 artifact that guides the search")
+    parser.add_argument("--parent-digest", help="its model digest (required with --parent)")
+    args = parser.parse_args()
+    if bool(args.parent) != bool(args.parent_digest):
+        raise SystemExit("--parent and --parent-digest go together")
+
+    split = NativeSplitConfig(
+        namespace=args.namespace,
+        salt="v1",
+        validation_fraction=0.2,
+        seed_ranges=(
+            NativeSeedRange(purpose="training", start=TRAINING_SEEDS[0], stop=TRAINING_SEEDS[1]),
+            NativeSeedRange(
+                purpose="validation", start=VALIDATION_SEEDS[0], stop=VALIDATION_SEEDS[1]
+            ),
+        ),
+    )
+    revision, dirty = _source_identity()
+    config = NativeGenerationConfig(
+        generation_id=f"{args.namespace}:{args.out.name}",
+        source_revision=revision,
+        dirty_tree_hash=dirty,
+        teacher_kind="GEN1_PARENT" if args.parent else "HEURISTIC_BOOTSTRAP",
+        source_model_digest=args.parent_digest,
+        search_config=SearchConfig(
+            iterations=args.iterations, leaf_mode=LeafMode.STABLE_TRANSITION
+        ),
+        split_config=split,
+        random_stream_namespace=args.namespace,
+        visit_temperature=1.0,
+        max_steps=50_000,
+        max_rounds=args.max_rounds,
+    )
+    jobs: list[_Job] = [
+        (game, config, directory, args.parent)
+        for game, directory in _games(args)
+        if not directory.exists()
+    ]
+    print(f"{len(jobs)} games to play with {args.workers} workers -> {args.out}", flush=True)
+    started = time.perf_counter()
+    done = failed = 0
+    hours = 0.0
+    with ProcessPoolExecutor(args.workers, mp_context=get_context("fork")) as pool:
+        futures = {pool.submit(_play, job): job for job in jobs}
+        for future in as_completed(futures):
+            try:
+                line = future.result()
+                done += 1
+            except Exception as exc:  # one bad game must not stop the night
+                failed += 1
+                line = f"{futures[future][2].name}: FAILED {type(exc).__name__}: {exc}"
+            hours = (time.perf_counter() - started) / 3600
+            print(
+                f"[{done + failed}/{len(jobs)} {done / max(hours, 1e-9):.1f}/h] {line}", flush=True
+            )
+    print(f"done: {done} played, {failed} failed in {hours:.2f} h", flush=True)
+
+
+if __name__ == "__main__":
+    main()

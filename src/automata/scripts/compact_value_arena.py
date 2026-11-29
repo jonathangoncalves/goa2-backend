@@ -24,7 +24,14 @@ from typing import Any
 DEFAULT_POOL = "Min,Wasp,Tigerclaw,Garrus,Brogan,Silverarrow,Swift,Xargatha,Gydion,Misa,Wuk"
 
 
-def _agent(seed: int, iterations: int, leaf: Any) -> Any:
+def _agent(
+    seed: int,
+    iterations: int,
+    leaf: Any,
+    *,
+    seconds: float | None = None,
+    leaf_mode: str = "BOUNDED_CONTINUATION",
+) -> Any:
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.agents.ismcts_agent import ISMCTSAgent
     from automata.search.config import PROD_EVIDENCE_Z, SearchConfig
@@ -38,10 +45,10 @@ def _agent(seed: int, iterations: int, leaf: Any) -> Any:
     continuation = AgentContinuationPolicy(policy)
     config = SearchConfig(
         iterations=iterations,
-        decision_timeout_seconds=None,
+        decision_timeout_seconds=seconds,
         seed=seed,
         cutoff_limit=2,
-        leaf_mode=LeafMode.BOUNDED_CONTINUATION,
+        leaf_mode=LeafMode(leaf_mode),
     )
     strategy = ISMCTSStrategy(
         environment_policy=policy,
@@ -61,8 +68,8 @@ def _agent(seed: int, iterations: int, leaf: Any) -> Any:
     )
 
 
-def play(job: tuple[int, bool, str, str, int, int, int]) -> dict[str, Any]:
-    seed, model_is_red, model_path, pool, size, iterations, max_rounds = job
+def play(job: tuple[Any, ...]) -> dict[str, Any]:
+    seed, model_is_red, model_path, pool, size, iterations, max_rounds, seconds, model_mode = job
     import torch
 
     torch.set_num_threads(1)
@@ -85,12 +92,18 @@ def play(job: tuple[int, bool, str, str, int, int, int]) -> dict[str, Any]:
     model_team = TeamColor.RED if model_is_red else TeamColor.BLUE
     agents = {}
     for index, hero in enumerate(h for team in state.teams.values() for h in team.heroes):
-        leaf = (
-            CompactValueLeafEvaluator(model_path)
-            if hero.team == model_team
-            else HeuristicLeafEvaluator()
-        )
-        agents[str(hero.id)] = _agent(seed * 10 + index, iterations, leaf)
+        if hero.team == model_team:
+            agents[str(hero.id)] = _agent(
+                seed * 10 + index,
+                iterations,
+                CompactValueLeafEvaluator(model_path),
+                seconds=seconds,
+                leaf_mode=model_mode,
+            )
+        else:
+            agents[str(hero.id)] = _agent(
+                seed * 10 + index, iterations, HeuristicLeafEvaluator(), seconds=seconds
+            )
     started = time.time()
     try:
         result = continue_game(state, agents, max_rounds=max_rounds)
@@ -127,6 +140,14 @@ def main() -> None:
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--workers", type=int, default=14)
     parser.add_argument("--iterations", type=int, default=8)
+    parser.add_argument(
+        "--seconds", type=float, default=None, help="time per decision instead of a fixed budget"
+    )
+    parser.add_argument(
+        "--model-leaf-mode",
+        default="BOUNDED_CONTINUATION",
+        help="IMMEDIATE evaluates right after each action instead of 2 more rounds",
+    )
     parser.add_argument("--format", default="2v2")
     parser.add_argument("--pool", default=DEFAULT_POOL)
     parser.add_argument("--max-rounds", type=int, default=40)
@@ -144,6 +165,8 @@ def main() -> None:
             size,
             args.iterations,
             args.max_rounds,
+            args.seconds,
+            args.model_leaf_mode,
         )
         for pair in range(args.pairs)
         for model_is_red in (True, False)

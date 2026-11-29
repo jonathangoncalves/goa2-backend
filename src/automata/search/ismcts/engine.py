@@ -308,6 +308,11 @@ def _state_fingerprint(state: GameState) -> bytes:
     return hashlib.blake2b(payload, digest_size=16).digest()
 
 
+# Smallest value gap (values in [0, 1]) that ``choose_root_action`` treats as
+# evidence against the prior's favourite.
+_EVIDENCE_FLOOR = 0.02
+
+
 def choose_root_action(
     root: Node,
     legal: Sequence[Key],
@@ -345,7 +350,10 @@ def choose_root_action(
         return suggested
     rival = root.children[challenger]
     noise = math.sqrt(rival.value_variance / rival.visits + kept.value_variance / kept.visits)
-    return challenger if rival.q - kept.q > evidence_z * noise else suggested
+    # Rollouts that all end alike measure no noise at all; a tiny gap between
+    # two such actions is still not evidence.
+    margin = max(evidence_z * noise, _EVIDENCE_FLOOR)
+    return challenger if rival.q - kept.q > margin else suggested
 
 
 def root_priors(result: SearchResult) -> dict[Key, float] | None:

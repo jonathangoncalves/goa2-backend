@@ -44,3 +44,8 @@ def test_among_equally_rated_actions_the_search_decides() -> None:
     tied = {"move": 0.4, "hold": 0.4, "skill": 0.2}
     root = _root({"move": [0.5] * 2, "hold": [0.5] * 4, "skill": [0.5] * 3})
     assert choose_root_action(root, list(tied), tied, 2.0) == "hold"
+
+
+def test_a_tiny_gap_between_noiseless_actions_is_not_evidence() -> None:
+    root = _root({"move": [0.500] * 4, "hold": [0.505] * 4, "skill": [0.5]})
+    assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "move"

@@ -237,7 +237,9 @@ def shutdown_search_pool() -> None:
     with _pool_guard:
         pool, _pool = _pool, None
     if pool is not None:
-        pool.shutdown(wait=False, cancel_futures=True)
+        # Wait: without it the server's exit can leave the workers running as
+        # orphans (each holds the engine in memory).
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 __all__ = [

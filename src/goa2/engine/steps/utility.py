@@ -410,6 +410,14 @@ class MayRepeatNTimesStep(GameStep):
                 logger.debug("   [REPEAT] Declined.")
                 return StepResult(is_finished=True)
 
+        # A repeat whose first choice has nothing to pick (an attack whose
+        # only targets are immune) cannot be taken: do not ask.
+        from goa2.engine.probe import choice_does_something, probing
+
+        if probing() <= 1 and not choice_does_something(state, self, "YES"):
+            logger.debug("   [REPEAT] Nothing to repeat on; not offered.")
+            return StepResult(is_finished=True)
+
         # 3. Request Input
         return StepResult(
             requires_input=True,

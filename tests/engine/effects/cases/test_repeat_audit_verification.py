@@ -469,3 +469,22 @@ def test_bullet_time_and_bounce_repeats_do_not_chain_forever() -> None:
     # Bounce, Bullet Time re-performs it (may repeat), the repeat offers Bullet
     # Time once more, and that re-performance can no longer repeat.
     assert bullet_time_offers == 2
+
+
+@pytest.mark.effect_flow
+def test_cleave_does_not_offer_a_repeat_with_no_hero_to_repeat_on() -> None:
+    """The repeat needs a different adjacent enemy hero. With none, asking
+    "repeat?" offered an attack that could only fizzle (game 76c6daf1fb4c:
+    the only other hero was immune to attacks)."""
+    state = _cleave_state("hero_xargatha", "Xargatha")
+    state.place_entity("hero_b", Hex(q=0, r=3, s=-3))  # out of reach
+
+    run_card(state, "hero_xargatha")
+    seen = _drive(state, ["ATTACK", "hero_a", "PASS"])
+
+    assert not any(prompt.startswith("Repeat action?") for _, prompt in seen), seen
+
+    reachable = _cleave_state("hero_xargatha", "Xargatha")
+    run_card(reachable, "hero_xargatha")
+    seen = _drive(reachable, ["ATTACK", "hero_a", "PASS"])
+    assert any(prompt.startswith("Repeat action?") for _, prompt in seen), seen

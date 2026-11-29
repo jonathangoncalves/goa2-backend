@@ -78,6 +78,8 @@ def choice_does_something(
     context = trial_state.execution_context
     with _nested():
         result = trial.resolve(trial_state, context)
+        if not (result.is_finished or result.requires_input or result.abort_action):
+            stack.append(trial)
         for _ in range(_STEP_BUDGET):
             if result.abort_action:
                 return False

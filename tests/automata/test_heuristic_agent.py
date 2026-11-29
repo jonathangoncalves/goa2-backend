@@ -669,3 +669,31 @@ def test_a_defeated_hero_respawns_when_it_can() -> None:
         options=["RESPAWN", "PASS"],
     )
     assert HeuristicAgent().choose_input(state, request) == "RESPAWN"
+
+
+def test_live_hints_prefer_fast_travel_unless_walking_reaches_enemies_or_does_more() -> None:
+    """The consensus (Jonathan, 29/11/2026): fast travel usually beats walking."""
+    state, hero = _new_game()
+    agent = HeuristicAgent(live_hints=True)
+    here = state.get_position(str(hero.id))
+    here_zone = state.board.get_zone_for_hex(here)
+    elsewhere = next(
+        h for zone_id, zone in state.board.zones.items() if zone_id != here_zone for h in zone.hexes
+    )
+    both = SimpleNamespace(
+        options=[SimpleNamespace(id="MOVEMENT"), SimpleNamespace(id="FAST_TRAVEL")]
+    )
+    plain = next(c for c in hero.hand if c.primary_action != ActionType.MOVEMENT)
+
+    def prefers_fast_travel(request, card, destinations, enemies) -> bool:
+        return agent._fast_travel_beats_walking(state, request, card, here, destinations, enemies)
+
+    assert prefers_fast_travel(both, plain, [here, elsewhere], [])
+    # Walking reaches another zone holding an enemy unit: no preference.
+    assert not prefers_fast_travel(both, plain, [here, elsewhere], [elsewhere])
+    # The card's own movement does something: no preference.
+    moving = plain.model_copy(update={"primary_action": ActionType.MOVEMENT})
+    assert not prefers_fast_travel(both, moving, [here], [])
+    # No fast travel offered: nothing to prefer.
+    only_walk = SimpleNamespace(options=[SimpleNamespace(id="MOVEMENT")])
+    assert not prefers_fast_travel(only_walk, plain, [here], [])

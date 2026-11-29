@@ -73,6 +73,10 @@ _LIVE_OPENING_CARD_IDS = frozenset(
     {"prepare_spells", "inscribe_the_runes", "equilibrium", "trailblazer"}
 )
 _LIVE_OPENING_BONUS = 1.5
+# Fast travel usually beats walking (Jonathan, 29/11/2026), unless walking
+# reaches another zone holding enemy units or the card's movement does
+# something of its own.
+_LIVE_FAST_TRAVEL_BONUS = 0.5
 
 _POSITIONAL_ACTION_BASELINE = 3.5
 _POSITIONAL_GAIN_SCALE = 10.0
@@ -768,8 +772,38 @@ class HeuristicAgent:
         ):
             # Away from the fight, a move that gets the hero anywhere closer
             # (toward the enemy throne or the nearest enemy) beats a skill.
-            return float(_ACTION_PRIORITY[ActionType.SKILL]) + gain / _POSITIONAL_GAIN_SCALE
-        return min(positional_score, _POSITIONAL_ACTION_CEILING)
+            score = float(_ACTION_PRIORITY[ActionType.SKILL]) + gain / _POSITIONAL_GAIN_SCALE
+        else:
+            score = min(positional_score, _POSITIONAL_ACTION_CEILING)
+        if (
+            action == ActionType.MOVEMENT
+            and self._live_hints
+            and self._fast_travel_beats_walking(
+                state, request, hero.current_turn_card, current, destinations, enemies
+            )
+        ):
+            score -= _LIVE_FAST_TRAVEL_BONUS
+        return score
+
+    def _fast_travel_beats_walking(
+        self,
+        state: GameState,
+        request: InputRequest,
+        card: Card,
+        current: Any,
+        destinations: list[Any],
+        enemies: list[Any],
+    ) -> bool:
+        if not any(option.id == ActionType.FAST_TRAVEL.value for option in request.options):
+            return False
+        if card.current_primary_action == ActionType.MOVEMENT and (
+            card.current_effect_id or card.effect_id
+        ):
+            return False
+        board = state.board
+        here = board.get_zone_for_hex(current)
+        enemy_zones = {board.get_zone_for_hex(position) for position in enemies} - {None, here}
+        return not any(board.get_zone_for_hex(d) in enemy_zones for d in destinations)
 
     def _basic_attack_score(
         self,

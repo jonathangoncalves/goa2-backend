@@ -105,6 +105,13 @@ def agent_for_spec(
         policy = HeuristicAgent(seed=seed, live_hints=settings.artifact is None)
         prior: SearchPolicy = HeuristicPrior(policy)
         leaf: LeafEvaluator = HeuristicLeafEvaluator()
+        value_model = os.environ.get("GOA2_COMPACT_VALUE_MODEL")
+        if value_model and settings.artifact is None:
+            # Experimental learned value for classic bots (see
+            # automata.search.compact_value); off unless the variable names a model.
+            from automata.search.compact_value import CompactValueLeafEvaluator
+
+            leaf = CompactValueLeafEvaluator(value_model)
         if settings.artifact is not None:
             if state is None or artifact_root is None:
                 raise ValueError("learned ISMCTS requires game state and artifact root")

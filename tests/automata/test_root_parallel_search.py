@@ -41,7 +41,12 @@ def _strategy(workers: int) -> tuple[RootParallelStrategy, ISMCTSStrategy]:
         leaf_evaluator=HeuristicLeafEvaluator(),
         continuation_policy=AgentContinuationPolicy(policy),
     )
-    return RootParallelStrategy(config=config, workers=workers, local=local), local
+    return (
+        RootParallelStrategy(
+            config=config, workers=workers, local=local, leaf_evaluator=HeuristicLeafEvaluator()
+        ),
+        local,
+    )
 
 
 def test_root_parallel_sums_the_visits_of_independent_searches(two_workers) -> None:
@@ -82,6 +87,11 @@ def test_a_forced_root_is_answered_in_process(two_workers) -> None:
 
             return StrategyResult(tuple(candidates), 0)
 
-    strategy = RootParallelStrategy(config=SearchConfig(), workers=two_workers, local=Local())
+    strategy = RootParallelStrategy(
+        config=SearchConfig(),
+        workers=two_workers,
+        local=Local(),
+        leaf_evaluator=HeuristicLeafEvaluator(),
+    )
     assert strategy.select(None, None, None, ("only",)).selected_candidate == "only"
     assert root_parallel._pool is None

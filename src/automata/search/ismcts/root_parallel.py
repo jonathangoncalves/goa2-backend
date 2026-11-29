@@ -6,8 +6,9 @@ values are summed and the most-visited action wins, the same rule a single
 search uses. Threads would share one core (the GIL); processes do not.
 
 Only the classic heuristic search runs here: the worker rebuilds the policy,
-prior, leaf evaluator and continuation the way ``agent_for_spec`` does for a
-heuristic ISMCTS bot. The configured iteration budget applies per worker.
+prior and continuation the way ``agent_for_spec`` does for a heuristic ISMCTS
+bot, and uses the caller's leaf evaluator. The configured iteration budget
+applies per worker.
 
 Workers are enabled with ``GOA2_SEARCH_WORKERS`` (searches per decision,
 default 1 = off).
@@ -31,9 +32,16 @@ from goa2.domain.models import TeamColor
 from goa2.domain.state import GameState
 
 from ..config import PROD_SEARCH_CONCURRENCY, SearchConfig
+from ..contracts import LeafEvaluator
 from ..node import Key, Node
 from ..root import RootTarget
-from .engine import SearchResult, _root_action_diagnostics, search
+from .engine import (
+    SearchResult,
+    _root_action_diagnostics,
+    choose_root_action,
+    root_priors,
+    search,
+)
 from .strategy import SearchStrategy, StrategyResult
 
 logger = logging.getLogger(__name__)
@@ -44,8 +52,9 @@ logger = logging.getLogger(__name__)
 _DEADLINE_FRACTION = 0.9
 _COLLECT_FRACTION = 0.95
 
-# visits, total_value, total_squared_value of each root action
-RootStats = dict[Key, tuple[int, float, float]]
+# visits, total_value, total_squared_value of each root action, and the prior
+# probability of each (None without a prior)
+RootStats = tuple[dict[Key, tuple[int, float, float]], dict[Key, float] | None]
 
 
 def search_workers() -> int:
@@ -57,9 +66,9 @@ def _search_root(payload: bytes, seed: int, deadline: float | None) -> RootStats
     (as text: engine errors do not all survive pickling)."""
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.search.continuation import AgentContinuationPolicy
-    from automata.search.heuristic import HeuristicLeafEvaluator, HeuristicPrior
+    from automata.search.heuristic import HeuristicPrior
 
-    state, team, target, legal, cfg = pickle.loads(payload)
+    state, team, target, legal, cfg, leaf = pickle.loads(payload)
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -76,24 +85,36 @@ def _search_root(payload: bytes, seed: int, deadline: float | None) -> RootStats
             HeuristicPrior(policy),
             root_target=target,
             continuation_policy=AgentContinuationPolicy(policy),
-            leaf_evaluator=HeuristicLeafEvaluator(),
+            leaf_evaluator=leaf,
         )
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
-    return {
+    stats = {
         key: (child.visits, child.total_value, child.total_squared_value)
         for key, child in result.root.children.items()
     }
+    return stats, root_priors(result)
 
 
 class RootParallelStrategy:
     strategy_id = "ismcts-root-parallel"
 
-    def __init__(self, *, config: SearchConfig, workers: int, local: SearchStrategy) -> None:
-        """``local`` answers forced (single-candidate) roots in process."""
+    def __init__(
+        self,
+        *,
+        config: SearchConfig,
+        workers: int,
+        local: SearchStrategy,
+        leaf_evaluator: LeafEvaluator,
+        evidence_z: float | None = None,
+    ) -> None:
+        """``local`` answers forced (single-candidate) roots in process;
+        ``evidence_z`` as in ``choose_root_action``."""
+        self._evidence_z = evidence_z
         self._cfg = config
         self._workers = workers
         self._local = local
+        self._leaf = leaf_evaluator
         self._rng = random.Random(config.seed)
 
     def select(
@@ -111,7 +132,7 @@ class RootParallelStrategy:
         started = time.monotonic()
         deadline = None if timeout is None else started + timeout * _DEADLINE_FRACTION
         payload = pickle.dumps(
-            (state, perspective_team, root_target, legal, self._cfg),
+            (state, perspective_team, root_target, legal, self._cfg, self._leaf),
             protocol=pickle.HIGHEST_PROTOCOL,
         )
         seeds = [self._rng.getrandbits(63) for _ in range(self._workers)]
@@ -133,6 +154,7 @@ class RootParallelStrategy:
             future.cancel()
 
         root = Node()
+        priors: dict[Key, float] | None = None
         errors = [f"{len(late)} worker(s) late"] if late else []
         for future in futures:
             if future not in done:
@@ -145,7 +167,9 @@ class RootParallelStrategy:
             if isinstance(stats, str):
                 errors.append(stats)
                 continue
-            for key, (visits, total, squared) in stats.items():
+            children, worker_priors = stats
+            priors = priors or worker_priors
+            for key, (visits, total, squared) in children.items():
                 child = root.children.setdefault(key, Node())
                 child.visits += visits
                 child.total_value += total
@@ -158,13 +182,9 @@ class RootParallelStrategy:
         if errors:
             logger.warning("root-parallel search: %s", "; ".join(errors))
 
-        # Same rule as search(): most visits, ties to higher Q, then caller order.
-        def rank(key: Key) -> tuple[int, float]:
-            child = root.children.get(key)
-            return (child.visits, child.q) if child else (0, 0.0)
-
-        best = max(legal, key=rank)
-        result = SearchResult(root, best, _root_action_diagnostics(root, legal, None))
+        # Same rule as a single search, over the summed statistics.
+        best = choose_root_action(root, legal, priors, self._evidence_z)
+        result = SearchResult(root, best, _root_action_diagnostics(root, legal, priors))
         return StrategyResult(legal, legal.index(best), search_result=result)
 
 

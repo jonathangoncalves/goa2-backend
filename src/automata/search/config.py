@@ -54,6 +54,11 @@ PROD_MAX_DECISION_TIMEOUT_SECONDS: float = 15.0
 PROD_DEFAULT_ITERATIONS: int = 200
 PROD_DEFAULT_DECISION_TIMEOUT_SECONDS: float = 5.0
 
+# Live classic bots keep the heuristic's suggestion unless the search shows a
+# value advantage beyond this many standard errors (see
+# ``automata.search.ismcts.engine.choose_root_action``).
+PROD_EVIDENCE_Z: float = 2.0
+
 # Process-wide concurrency cap on live ISMCTS searches. The coordinator
 # guards ``asyncio.to_thread(search)`` with a semaphore of this size; extra
 # callers queue on the semaphore up to :data:`PROD_QUEUE_TIMEOUT_SECONDS`,

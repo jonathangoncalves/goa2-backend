@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from automata.search.ismcts.engine import choose_root_action
+from automata.search.node import Node
+
+
+def _root(stats: dict[str, list[float]]) -> Node:
+    root = Node()
+    for key, values in stats.items():
+        child = root.children.setdefault(key, Node())
+        for value in values:
+            child.update(value)
+            root.update(value)
+    return root
+
+
+PRIORS = {"move": 0.6, "hold": 0.1, "skill": 0.3}
+
+
+def test_without_evidence_z_the_most_visited_action_is_played() -> None:
+    root = _root({"move": [0.5] * 3, "hold": [0.5] * 5, "skill": [0.5] * 2})
+    assert choose_root_action(root, list(PRIORS), PRIORS, None) == "hold"
+
+
+def test_noise_does_not_override_the_prior() -> None:
+    # hold looks a bit better, but well inside the spread of the rollouts.
+    root = _root({"move": [0.2, 0.8, 0.3, 0.7], "hold": [0.3, 0.9, 0.4, 0.8], "skill": [0.5, 0.5]})
+    assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "move"
+
+
+def test_a_clear_advantage_overrides_the_prior() -> None:
+    root = _root(
+        {"move": [0.40, 0.42, 0.41, 0.39], "hold": [0.70, 0.72, 0.71, 0.69], "skill": [0.5]}
+    )
+    assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "hold"
+
+
+def test_an_unexplored_favourite_falls_back_to_the_most_visited() -> None:
+    root = _root({"hold": [0.5] * 3, "skill": [0.5] * 2})
+    assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "hold"
+
+
+def test_among_equally_rated_actions_the_search_decides() -> None:
+    tied = {"move": 0.4, "hold": 0.4, "skill": 0.2}
+    root = _root({"move": [0.5] * 2, "hold": [0.5] * 4, "skill": [0.5] * 3})
+    assert choose_root_action(root, list(tied), tied, 2.0) == "hold"

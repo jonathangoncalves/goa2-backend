@@ -308,6 +308,56 @@ def _state_fingerprint(state: GameState) -> bytes:
     return hashlib.blake2b(payload, digest_size=16).digest()
 
 
+def choose_root_action(
+    root: Node,
+    legal: Sequence[Key],
+    priors: dict[Key, float] | None,
+    evidence_z: float | None,
+) -> Key:
+    """The root action a search plays.
+
+    Without ``evidence_z`` (or a prior): the robust child, most visits, ties to
+    the higher Q, then the caller's order. With it: the prior's favourite (the
+    robust child among equally rated ones), unless the best-valued action
+    explored at least twice beats it by more than ``evidence_z`` standard
+    errors of the two means.
+    """
+
+    # ``max`` iterates in the caller's order, so ties break toward earlier
+    # entries — the reason we preserve caller order rather than sorting.
+    def rank(key: Key) -> tuple[int, float]:
+        child = root.children.get(key)
+        return (child.visits, child.q) if child else (0, 0.0)
+
+    robust = max(legal, key=rank)
+    if evidence_z is None or not priors:
+        return robust
+    # Among actions the prior rates equally it has no preference (taking the
+    # first would favour hand order), so the search picks among them.
+    top = max(priors.get(key, 0.0) for key in legal)
+    suggested = max((key for key in legal if priors.get(key, 0.0) >= top - 1e-9), key=rank)
+    kept = root.children.get(suggested)
+    if kept is None or kept.visits == 0:
+        return robust
+    explored = [key for key in legal if (c := root.children.get(key)) and c.visits >= 2]
+    challenger = max(explored, key=lambda key: root.children[key].q, default=suggested)
+    if challenger == suggested:
+        return suggested
+    rival = root.children[challenger]
+    noise = math.sqrt(rival.value_variance / rival.visits + kept.value_variance / kept.visits)
+    return challenger if rival.q - kept.q > evidence_z * noise else suggested
+
+
+def root_priors(result: SearchResult) -> dict[Key, float] | None:
+    """The prior probability of each root action, if the search had a prior."""
+    priors = {
+        d.action: d.prior_probability
+        for d in result.root_action_diagnostics
+        if d.prior_probability is not None
+    }
+    return priors or None
+
+
 def _decision_fingerprint(
     state: GameState, decision: DecisionDescriptor, state_fingerprint: bytes | None = None
 ) -> tuple[object, ...]:
@@ -2125,14 +2175,7 @@ def search(
         if root.visits == 0:
             raise
 
-    # Robust child: most-visited legal root action (ties -> highest Q).
-    # ``max`` iterates in the caller's order, so ties break toward earlier
-    # entries — the reason we preserve caller order rather than sorting.
-    def rank(key: Key) -> tuple[int, float]:
-        child = root.children.get(key)
-        return (child.visits, child.q) if child else (0, 0.0)
-
-    best = max(root_legal, key=rank)
+    best = choose_root_action(root, root_legal, None, None)
     diagnostics = _root_action_diagnostics(root, root_legal, root_priors)
     return SearchResult(
         root,
@@ -2160,7 +2203,9 @@ __all__ = [
     "SearchProgressionDiagnostics",
     "SearchProgressionError",
     "SearchResult",
+    "choose_root_action",
     "legal_keys",
+    "root_priors",
     "search",
     "validate_search_root",
 ]

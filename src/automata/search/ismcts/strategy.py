@@ -18,7 +18,7 @@ from ..continuation import AgentContinuationPolicy, as_continuation_policy
 from ..contracts import ContinuationPolicy, LeafEvaluator, SearchPolicy
 from ..node import Key
 from ..root import RootTarget
-from .engine import CutoffObserver, SearchResult, search
+from .engine import CutoffObserver, SearchResult, choose_root_action, root_priors, search
 
 CandidateT = TypeVar("CandidateT")
 SearchRunner = Callable[..., SearchResult]
@@ -154,7 +154,11 @@ class ISMCTSStrategy:
         continuation_policy: ContinuationPolicy | Agent | None = None,
         cutoff_observer: CutoffObserver | None = None,
         search_runner: SearchRunner | None = None,
+        evidence_z: float | None = None,
     ) -> None:
+        """``evidence_z``: see ``choose_root_action``; ``None`` plays the
+        search's robust child."""
+        self._evidence_z = evidence_z
         self._environment_policy = environment_policy
         self._config = config
         self._prior = prior
@@ -187,8 +191,13 @@ class ISMCTSStrategy:
             continuation_policy=self._continuation_policy,
             leaf_evaluator=self._leaf_evaluator,
         )
+        best = result.best_key
+        if self._evidence_z is not None and len(candidates) > 1:
+            best = choose_root_action(
+                result.root, candidates, root_priors(result), self._evidence_z
+            )
         try:
-            selected_index = candidates.index(result.best_key)
+            selected_index = candidates.index(best)
         except ValueError as exc:
             raise ValueError("ISMCTS selected a candidate outside the legal root") from exc
         return StrategyResult(candidates, selected_index, search_result=result)

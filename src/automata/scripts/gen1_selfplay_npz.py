@@ -1,5 +1,9 @@
 """Play Gen1 self-play games over a hero pool and record them as npz tensor chunks.
 
+Moves are sampled from the search visits only in the first round
+(``--explore-rounds``), then the best move is played: sampling every move
+made games drag to ~20 rounds where real ones end by ~10.
+
 Each game draws its heroes from the pool and its format from ``--formats``,
 which cycles (``3v3,3v3,2v2``: two 3v3 for every 2v2, the group's mix). Games
 land in ``<out>/train/`` and ``<out>/validation/`` (held-out seeds); a game
@@ -101,6 +105,12 @@ def main() -> None:
     parser.add_argument("--pool", default=DEFAULT_POOL)
     parser.add_argument("--game-type", default="LONG", choices=("LONG", "QUICK"))
     parser.add_argument("--max-rounds", type=int, default=40)
+    parser.add_argument(
+        "--explore-rounds",
+        type=int,
+        default=1,
+        help="sample moves from the visits only up to this round, then play the best (0: always)",
+    )
     parser.add_argument("--namespace", default="gen1-npz-v1")
     parser.add_argument("--parent", help="Gen1 artifact that guides the search")
     parser.add_argument("--parent-digest", help="its model digest (required with --parent)")
@@ -134,6 +144,7 @@ def main() -> None:
         visit_temperature=1.0,
         max_steps=50_000,
         max_rounds=args.max_rounds,
+        explore_rounds=args.explore_rounds or None,
     )
     jobs: list[_Job] = [
         (game, config, directory, args.parent)

@@ -214,6 +214,9 @@ class NativeGenerationConfig:
     visit_temperature: float
     max_steps: int
     max_rounds: int | None
+    # Sample moves at visit_temperature only up to this round, then play the
+    # most robust move (AlphaZero samples only the opening). None: every round.
+    explore_rounds: int | None = None
 
     def __post_init__(self) -> None:
         _validate_generation_config(self)
@@ -239,6 +242,12 @@ class NativeGenerationConfig:
                     "recipe": _ACTION_RECIPE,
                     "visit_temperature": validated.visit_temperature,
                     "zero_temperature": "delegate robust child",
+                    # Only when set, so earlier generator ids stay the same.
+                    **(
+                        {"explore_rounds": validated.explore_rounds}
+                        if validated.explore_rounds is not None
+                        else {}
+                    ),
                 },
                 "seed_derivation": _SEED_RECIPE,
                 "random_stream_namespace": validated.random_stream_namespace,
@@ -277,6 +286,8 @@ def _validate_generation_config(config: object) -> NativeGenerationConfig:
     max_steps = _strict_positive_int(config.max_steps, label="max_steps")
     if config.max_rounds is not None:
         _strict_positive_int(config.max_rounds, label="max_rounds")
+    if config.explore_rounds is not None:
+        _strict_positive_int(config.explore_rounds, label="explore_rounds")
     # Return an independently reconstructed value at public boundaries. Avoid
     # calling the constructor, which would recurse through this validator.
     return _validated_config_copy(
@@ -308,6 +319,7 @@ def _validated_config_copy(
     object.__setattr__(result, "visit_temperature", temperature)
     object.__setattr__(result, "max_steps", max_steps)
     object.__setattr__(result, "max_rounds", config.max_rounds)
+    object.__setattr__(result, "explore_rounds", config.explore_rounds)
     return result
 
 
@@ -572,6 +584,13 @@ def _build_agents(
     runtime: Gen1SharedEncoderRuntime | None,
 ) -> dict[str, ISMCTSAgent]:
     agents: dict[str, ISMCTSAgent] = {}
+    explore_temperature = None
+    if config.explore_rounds is not None:
+        explore, temperature = config.explore_rounds, config.visit_temperature
+
+        def explore_temperature(state: GameState) -> float:
+            return temperature if state.round <= explore else 0.0
+
     for side, composition in (
         ("RED", game.red_composition),
         ("BLUE", game.blue_composition),
@@ -611,11 +630,14 @@ def _build_agents(
             leaf_evaluator=leaf,
             continuation_policy=continuation,
         )
-        sampled = VisitSamplingStrategy(
-            base,
-            temperature=config.visit_temperature,
-            seed=action_seed,
-        )
+        if explore_temperature is None:
+            sampled = VisitSamplingStrategy(
+                base, temperature=config.visit_temperature, seed=action_seed
+            )
+        else:
+            sampled = VisitSamplingStrategy(
+                base, temperature_provider=explore_temperature, seed=action_seed
+            )
         played = _PlayedRootRecorder(sampled, recorder)
         agent = ISMCTSAgent(
             search_config,

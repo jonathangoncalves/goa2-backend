@@ -178,6 +178,21 @@ class RecordFeatureSchema(_Frozen):
             raise ValueError(f"duplicate feature declaration in {self.kind}")
         return self
 
+    @cached_property
+    def declared_sources(self) -> frozenset[str]:
+        """Every source field this record declares (vectorize checks per record)."""
+        return frozenset(
+            item.source
+            for group in (
+                self.numeric,
+                self.hashed,
+                self.categorical,
+                self.references,
+                self.ignored,
+            )
+            for item in group
+        )
+
 
 class VectorizedToken(_Frozen):
     local_ref: str
@@ -890,14 +905,10 @@ class TensorFeatureSchema(_Frozen):
         *,
         training: bool,
     ) -> tuple[tuple[float, ...], tuple[bool, ...], tuple[int, ...]]:
-        declared = {item.source for item in schema.numeric}
-        declared.update(item.source for item in schema.hashed)
-        declared.update(item.source for item in schema.categorical)
-        declared.update(item.source for item in schema.references)
-        declared.update(item.source for item in schema.ignored)
-        unknown = set(values) - declared
-        if training and unknown:
-            raise ValueError(f"undeclared {schema.kind} fields: {sorted(unknown)!r}")
+        if training:
+            unknown = set(values) - schema.declared_sources
+            if unknown:
+                raise ValueError(f"undeclared {schema.kind} fields: {sorted(unknown)!r}")
         numeric_values: list[float] = []
         numeric_valid: list[bool] = []
         for numeric_feature in schema.numeric:

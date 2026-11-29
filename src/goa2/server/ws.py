@@ -31,6 +31,7 @@ from goa2.server.errors import (
     NotYourTurnError,
     validate_input_turn,
     validate_simultaneous_input_scope,
+    validate_tie_breaker_scope,
 )
 from goa2.server.registry import GameRegistry, ManagedGame
 from goa2.server.replay import (
@@ -409,6 +410,7 @@ async def _handle_submit_input(
     if game.last_result and game.last_result.input_request:
         expected = game.last_result.input_request.player_id
         validate_input_turn(expected, hero_id, game.session.state)
+        validate_tie_breaker_scope(game.last_result.input_request, hero_id)
         # For a per-hero simultaneous phase (UPGRADE_PHASE), a player may only
         # submit for their own hero.
         validate_simultaneous_input_scope(

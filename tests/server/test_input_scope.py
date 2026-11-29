@@ -111,3 +111,64 @@ def test_team_request_accepts_input_from_any_teammate():
     validate_input_turn("team:RED", "hero_b", state)
     with pytest.raises(NotYourTurnError):
         validate_input_turn("team:RED", "hero_c", state)
+
+
+def _tie_request():
+    """Initiative tie between hero_a and hero_b, asked of their team."""
+    return create_input_request(
+        request_type=InputRequestType.CHOOSE_ACTOR,
+        player_id="team:RED",
+        prompt="Team RED, choose who acts first",
+        options=["hero_a", "hero_b"],
+    )
+
+
+def test_only_the_tied_heroes_choose_who_acts_first():
+    from goa2.server.errors import validate_tie_breaker_scope
+
+    validate_tie_breaker_scope(_tie_request(), "hero_a")
+    validate_tie_breaker_scope(_tie_request(), "hero_b")
+    with pytest.raises(NotYourTurnError):
+        validate_tie_breaker_scope(_tie_request(), "hero_c")
+
+
+def test_tie_breaker_scope_ignores_other_requests():
+    from goa2.server.errors import validate_tie_breaker_scope
+
+    req = create_input_request(
+        request_type=InputRequestType.SELECT_OPTION,
+        player_id="team:RED",
+        prompt="Pick",
+        options=["x"],
+    )
+    validate_tie_breaker_scope(req, "hero_c")
+    validate_tie_breaker_scope(None, "hero_c")
+
+
+def test_bots_answer_a_tie_between_bots_even_with_a_human_on_the_team():
+    """hero_a (human) is not tied; hero_b and hero_d (bots) are. Before, any
+    human on the team made the bots wait; the tied bots now decide."""
+    from goa2.domain.board import Board
+    from goa2.domain.models import Hero, Team, TeamColor
+    from goa2.domain.state import GameState
+    from automata.runtime.driver import eligible_hero_ids_for_request
+
+    def hero(hid):
+        return Hero(id=hid, name=hid, team=TeamColor.RED, deck=[])
+
+    state = GameState(
+        board=Board(),
+        teams={
+            TeamColor.RED: Team(
+                color=TeamColor.RED, heroes=[hero("hero_a"), hero("hero_b"), hero("hero_d")]
+            ),
+            TeamColor.BLUE: Team(color=TeamColor.BLUE, heroes=[]),
+        },
+    )
+    req = create_input_request(
+        request_type=InputRequestType.CHOOSE_ACTOR,
+        player_id="team:RED",
+        prompt="Team RED, choose who acts first",
+        options=["hero_b", "hero_d"],
+    )
+    assert eligible_hero_ids_for_request(state, req) == ["hero_b", "hero_d"]

@@ -72,6 +72,20 @@ def validate_input_turn(expected: str, hero_id: str, state: GameState) -> None:
     raise NotYourTurnError(hero_id, expected)
 
 
+def validate_tie_breaker_scope(request: InputRequest | None, hero_id: str) -> None:
+    """Only the tied heroes choose which of them acts first.
+
+    The question is addressed to their team (``"team:RED"``), but a teammate
+    outside the tie does not get a say.
+    """
+    from goa2.domain.input import InputRequestType, tied_hero_ids
+
+    if request is None or request.request_type is not InputRequestType.CHOOSE_ACTOR:
+        return
+    if str(hero_id) not in tied_hero_ids(request):
+        raise NotYourTurnError(hero_id, request.player_id)
+
+
 def validate_simultaneous_input_scope(
     request: InputRequest | None, selection: Any, hero_id: str
 ) -> None:

@@ -399,3 +399,8 @@ def create_input_request(
         can_skip=can_skip,
         context=context,
     )
+
+
+def tied_hero_ids(request: InputRequest) -> list[str]:
+    """The heroes who answer a CHOOSE_ACTOR request: the ones tied on initiative."""
+    return [str(opt.id) for opt in request.options]

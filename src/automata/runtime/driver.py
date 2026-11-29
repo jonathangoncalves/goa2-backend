@@ -53,7 +53,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from goa2.domain.input import InputRequest, InputRequestType, InputResponse, selection_value
+from goa2.domain.input import (
+    InputRequest,
+    InputRequestType,
+    InputResponse,
+    selection_value,
+    tied_hero_ids,
+)
 from goa2.domain.models import GamePhase
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID
@@ -152,7 +158,8 @@ def _eligible_hero_ids_for_request(state: GameState, request: InputRequest) -> l
     """Hero IDs that could legitimately answer ``request``.
 
     - Direct hero-id addressing → just that hero (if it exists).
-    - ``team:XXX`` → every hero on the matching team.
+    - ``team:XXX`` → every hero on the matching team; for CHOOSE_ACTOR (an
+      initiative tie), only the tied heroes of that team.
     - ``simultaneous`` (UPGRADE_PHASE etc.) → every hero listed in
       ``context['players']`` (empty context → nobody, since a truly
       simultaneous phase without listed players has no owner).
@@ -170,6 +177,10 @@ def _eligible_hero_ids_for_request(state: GameState, request: InputRequest) -> l
         for team in state.teams.values():
             if team.color.value == color or team.color.name == color:
                 out.extend(h.id for h in team.heroes)
+        if request.request_type is InputRequestType.CHOOSE_ACTOR:
+            # Who acts first among tied heroes is decided by the tied heroes.
+            tied = set(tied_hero_ids(request))
+            out = [hid for hid in out if hid in tied]
         return out
 
     if pid == "simultaneous":

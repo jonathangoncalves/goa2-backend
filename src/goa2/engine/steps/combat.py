@@ -1305,6 +1305,18 @@ class RespawnMinionAtHexStep(GameStep):
             ],
         )
 
+    @staticmethod
+    def _minion_request(state: GameState, candidates: list[Any]) -> StepResult:
+        return StepResult(
+            requires_input=True,
+            input_request=create_input_request(
+                request_type=InputRequestType.SELECT_OPTION,
+                player_id=(str(state.current_actor_id) if state.current_actor_id else "system"),
+                prompt="Choose a minion to respawn.",
+                options=[{"id": str(m.id), "text": f"{m.type.value} Minion"} for m in candidates],
+            ),
+        )
+
     def _resolve_lane_bound(self, state: GameState, context: dict[str, Any]) -> StepResult:
         team_obj = state.teams.get(self.team)
         if not team_obj:
@@ -1335,20 +1347,7 @@ class RespawnMinionAtHexStep(GameStep):
                     if len(candidates) == 1:
                         return self._place_minion(state, candidates[0], hex_obj)
                     context[_LANE_RESPAWN_HEX_KEY] = selection
-                    return StepResult(
-                        requires_input=True,
-                        input_request=create_input_request(
-                            request_type=InputRequestType.SELECT_OPTION,
-                            player_id=(
-                                str(state.current_actor_id) if state.current_actor_id else "system"
-                            ),
-                            prompt="Choose a minion to respawn.",
-                            options=[
-                                {"id": str(m.id), "text": f"{m.type.value} Minion"}
-                                for m in candidates
-                            ],
-                        ),
-                    )
+                    return self._minion_request(state, candidates)
 
             # Round 2 answer: the minion.
             if stored_hex is not None and isinstance(selection, str):
@@ -1366,6 +1365,15 @@ class RespawnMinionAtHexStep(GameStep):
                     logger.debug(f"   [RESPAWN] Minion {selection} not available.")
                     return StepResult(is_finished=True)
                 return self._place_minion(state, minion, hex_obj)
+
+        # The hex is chosen but not the minion: resolving again (a rollback,
+        # or a search re-surfacing the pending request on a copy) must ask
+        # for the minion again, not restart with the hex.
+        if stored_hex is not None:
+            candidates = self._limbo_minions_for_hex(state, team_obj, Hex(**stored_hex))
+            if len(candidates) > 1:
+                return self._minion_request(state, candidates)
+            context.pop(_LANE_RESPAWN_HEX_KEY, None)
 
         # Round 0: offer spawn hexes whose lane has available supply.
         valid_hexes = []

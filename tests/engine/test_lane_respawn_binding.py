@@ -213,6 +213,23 @@ class TestLaneBoundRespawn:
         assert result.input_request is None
         assert state.unit_locations.get("red_l1_ranged") == _hex(0, 0)
 
+    def test_resolving_again_after_the_hex_asks_for_the_minion_again(self):
+        """A search copy re-resolves the pending step without an answer; it
+        asked for the hex again (game seed 69 of g0 crashed on that)."""
+        state = _make_compact_two_lane_state()
+        _add_limbo_minion(state, "red_l1_melee", "lane_1", MinionType.MELEE)
+        _add_limbo_minion(state, "red_l1_ranged", "lane_1", MinionType.RANGED)
+
+        push_steps(state, [_respawn_step()])
+        process_stack(state)
+        state.execution_stack[-1].pending_input = {"selection": {"q": 0, "r": 0, "s": 0}}
+        first = process_stack(state).input_request
+        again = state.execution_stack[-1].resolve(state, state.execution_context).input_request
+
+        assert first is not None and again is not None
+        assert again.request_type == InputRequestType.SELECT_OPTION
+        assert {opt.id for opt in again.options} == {opt.id for opt in first.options}
+
     def test_no_supply_anywhere_finishes_without_input(self):
         state = _make_compact_two_lane_state()
         push_steps(state, [_respawn_step()])

@@ -38,15 +38,18 @@ class ExpertCase:
     source: str  # who said so, and when
     red: tuple[str, ...]  # the tested hero is red[0]
     blue: tuple[str, ...]
-    decision: str  # "CARD" (its first planning) or an input request type
+    decision: str  # "CARD" (a planning decision) or an input request type
     expected: frozenset[str]  # acceptable card ids or option ids
-    forced_cards: dict[str, str] = field(default_factory=dict)  # hero name -> card id
+    # hero name -> card id it commits first; the tested hero's next decision
+    # of the case's kind is the one checked
+    forced_cards: dict[str, str] = field(default_factory=dict)
 
 
 _POOL_RED = ("Brogan", "Wuk")
 _POOL_BLUE = ("Xargatha", "Garrus", "Min")
 _SOURCE_R1 = "Jonathan, 28/11/2026: na R1T1 estes heróis querem a prateada"
 _SOURCE_GOLD = "Jonathan, 28/11/2026: jogou a dourada na R1T1, faça viagem rápida com ela"
+_SOURCE_GAME = "Jonathan, partida 1482a06e4167 (28/11/2026)"
 
 CASES: tuple[ExpertCase, ...] = (
     ExpertCase(
@@ -99,6 +102,32 @@ CASES: tuple[ExpertCase, ...] = (
         frozenset({"FAST_TRAVEL"}),
         forced_cards={"Silverarrow": "shoot_and_scoot"},
     ),
+    ExpertCase(
+        "Wuk R1T1: sai da base, não usa a prateada (mudas) lá",
+        _SOURCE_GAME + ": pôs os tokens sem sair da base",
+        ("Wuk", "Brogan", "Gydion"),
+        _POOL_BLUE,
+        "CARD",
+        frozenset({"toss_away", "gifts_of_nature"}),
+    ),
+    ExpertCase(
+        "Wuk com a verde na R1T1: anda ou faz viagem rápida, não usa a habilidade na base",
+        _SOURCE_GAME + ": usou a habilidade na base",
+        ("Wuk", "Brogan", "Gydion"),
+        _POOL_BLUE,
+        "CHOOSE_ACTION",
+        frozenset({"FAST_TRAVEL", "MOVEMENT"}),
+        forced_cards={"Wuk": "toss_away"},
+    ),
+    ExpertCase(
+        "Silverarrow R1T2, depois da prateada: não gasta carta de ataque para andar",
+        _SOURCE_GAME + ": usou as cartas de ataque nos primeiros turnos",
+        ("Silverarrow", *_POOL_RED),
+        _POOL_BLUE,
+        "CARD",
+        frozenset({"grasping_roots", "disorient"}),
+        forced_cards={"Silverarrow": "trailblazer"},
+    ),
 )
 
 
@@ -115,10 +144,12 @@ class _Probe:
         self._case = case
         self._bot = bot
         self._fallback = HeuristicAgent(seed=seed)
+        self._forced_done = False
 
     def choose_planning(self, state: GameState, hero: Hero, **kwargs: Any) -> PlanningDecision:
         forced = self._case.forced_cards.get(hero.name)
-        if forced is not None:
+        if forced is not None and not self._forced_done:
+            self._forced_done = True
             return PlanningDecision.commit(next(c for c in hero.hand if c.id == forced))
         if self._case.decision == "CARD":
             decision = self._bot.choose_planning(state, hero, **kwargs)
@@ -133,7 +164,8 @@ class _Probe:
 
 def _bot(kind: str, seed: int) -> Agent:
     if kind == "heuristic":
-        return HeuristicAgent(seed=seed)
+        # The heuristic live bots use (agent_for_spec, kind="heuristic").
+        return HeuristicAgent(seed=seed, live_hints=True)
     from goa2.server.bot_factory import agent_for_spec
     from goa2.server.bot_models import BotSpec
 

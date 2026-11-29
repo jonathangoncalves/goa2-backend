@@ -69,9 +69,9 @@ def test_position_score_counts_zones_away_from_the_battle_zone_on_multi_lane_map
             state, next(iter(state.board.zones[zone_id].hexes)), TeamColor.RED
         )
 
-    assert score(battle) == 0.0
-    assert score(lane[-1]) < 0.0  # the enemy base is no place to wait
-    assert score(lane[0]) < 0.0
+    assert score(battle) > score(lane[-1])  # the enemy base is no place to wait
+    assert score(battle) > score(lane[0])
+    assert min(score(zone) for zone in state.board.zones) > 0.0  # beats skipping the move
 
 
 def _card(hero: Hero, card_id: str) -> Card:
@@ -655,3 +655,17 @@ def test_live_hints_keep_attack_cards_and_prefer_moving_away_from_the_fight() ->
 
     # disorient (green skill that can move) over snap_shot (red attack, no target).
     assert score["disorient"] > score["snap_shot"]
+
+
+def test_a_defeated_hero_respawns_when_it_can() -> None:
+    """Swift passed his respawn once (game 76c6daf1fb4c) with nothing to gain."""
+    from goa2.domain.input import InputRequestType, create_input_request
+
+    state, _ = _new_game()
+    request = create_input_request(
+        request_type=InputRequestType.CHOOSE_RESPAWN,
+        player_id="hero_xargatha",
+        prompt="Respawn?",
+        options=["RESPAWN", "PASS"],
+    )
+    assert HeuristicAgent().choose_input(state, request) == "RESPAWN"

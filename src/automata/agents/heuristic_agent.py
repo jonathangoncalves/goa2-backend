@@ -661,6 +661,10 @@ class HeuristicAgent:
         if rt in ("DEFENSE_CARD", "SELECT_CARD_OR_PASS"):
             return self._defense_score(request, option)
 
+        if rt == "CHOOSE_RESPAWN":
+            # Back on the board beats waiting a turn off it.
+            return 1.0 if option.id == "RESPAWN" else 0.0
+
         # Default: no preference between concrete options.
         return 0.0
 
@@ -892,7 +896,9 @@ class HeuristicAgent:
             nearest = min(topology.distance(destination, e, state) for e in enemies)
             approach = max(0.0, 1.0 - nearest / 10.0)
 
-        return -10.0 * float(from_fight) + approach
+        # Kept non-negative: a destination must outscore skipping the move
+        # (an option the prior scores 0), which a negative score did not.
+        return 10.0 * float(len(state.board.zones) - from_fight) + approach
 
     def _choose_upgrade(self, request: InputRequest) -> Any:
         players = request.context.get("players", {})

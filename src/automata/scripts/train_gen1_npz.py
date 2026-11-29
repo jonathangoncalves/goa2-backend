@@ -162,6 +162,10 @@ def main() -> None:
 
     train = [game for root in args.data for game in iter_games(root / "train")]
     held_out = [game for root in args.data for game in iter_games(root / "validation")]
+    if not held_out:
+        # Validation seeds are played last; before they exist, hold out every
+        # tenth training game so "did it learn" is still measured on unseen games.
+        held_out, train = train[::10], [game for i, game in enumerate(train) if i % 10]
     winners = {game.directory: str(game.meta["winner"]) for game in (*train, *held_out)}
     train_chunks = _chunks(train)
     rng = random.Random(args.seed)

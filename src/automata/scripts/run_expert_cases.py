@@ -39,10 +39,16 @@ class ExpertCase:
     red: tuple[str, ...]  # the tested hero is red[0]
     blue: tuple[str, ...]
     decision: str  # "CARD" (a planning decision) or an input request type
-    expected: frozenset[str]  # acceptable card ids or option ids
+    expected: frozenset[str]  # acceptable card ids or option ids; empty: any not in wrong
     # hero name -> card id it commits first; the tested hero's next decision
     # of the case's kind is the one checked
     forced_cards: dict[str, str] = field(default_factory=dict)
+    wrong: frozenset[str] = frozenset()
+    # action the tested hero picks on its card before the checked decision
+    forced_action: str | None = None
+
+    def hit(self, choice: str) -> bool:
+        return choice in self.expected if self.expected else choice not in self.wrong
 
 
 _POOL_RED = ("Brogan", "Wuk")
@@ -128,6 +134,17 @@ CASES: tuple[ExpertCase, ...] = (
         frozenset({"grasping_roots", "disorient"}),
         forced_cards={"Silverarrow": "trailblazer"},
     ),
+    ExpertCase(
+        "Wasp R1T1, saindo da base: escolhe um destino, não pula",
+        "Jonathan, partida 76c6daf1fb4c: a Wasp ficou na base duas rodadas (pulava o destino)",
+        ("Wasp", *_POOL_RED),
+        _POOL_BLUE,
+        "SELECT_HEX",
+        frozenset(),
+        forced_cards={"Wasp": "stop_projectiles"},
+        wrong=frozenset({"SKIP", "None"}),
+        forced_action="FAST_TRAVEL",
+    ),
 )
 
 
@@ -157,6 +174,13 @@ class _Probe:
         return self._fallback.choose_planning(state, hero)
 
     def choose_input(self, state: GameState, request: InputRequest, **kwargs: Any) -> Any:
+        action = self._case.forced_action
+        if (
+            action is not None
+            and request.request_type.value == "CHOOSE_ACTION"
+            and any(option.id == action for option in request.options)
+        ):
+            return action
         if request.request_type.value == self._case.decision:
             raise _Captured(str(self._bot.choose_input(state, request, **kwargs)))
         return self._fallback.choose_input(state, request, **kwargs)
@@ -218,7 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     hits_total = 0
     for case in CASES:
         choices = [run_case(case, kind=args.agent, repeat=r) for r in range(args.repeats)]
-        hits = sum(choice in case.expected for choice in choices)
+        hits = sum(case.hit(choice) for choice in choices)
         hits_total += hits
         results.append({"case": case.name, "hits": hits, "choices": choices})
         print(f"{hits}/{args.repeats}  {case.name}  -> {', '.join(choices)}")

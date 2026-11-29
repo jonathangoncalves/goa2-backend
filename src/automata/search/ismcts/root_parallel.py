@@ -7,7 +7,7 @@ search uses. Threads would share one core (the GIL); processes do not.
 
 Only the classic heuristic search runs here: the worker rebuilds the policy,
 prior and continuation the way ``agent_for_spec`` does for a heuristic ISMCTS
-bot, and uses the caller's leaf evaluator. The configured iteration budget
+bot (with or without its live hints), and uses the caller's leaf evaluator. The configured iteration budget
 applies per worker.
 
 Workers are enabled with ``GOA2_SEARCH_WORKERS`` (searches per decision,
@@ -68,13 +68,13 @@ def _search_root(payload: bytes, seed: int, deadline: float | None) -> RootStats
     from automata.search.continuation import AgentContinuationPolicy
     from automata.search.heuristic import HeuristicPrior
 
-    state, team, target, legal, cfg, leaf = pickle.loads(payload)
+    state, team, target, legal, cfg, leaf, live_hints = pickle.loads(payload)
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return "no time left when the worker started"
         cfg = replace(cfg, decision_timeout_seconds=remaining / _DEADLINE_FRACTION)
-    policy = HeuristicAgent(seed=seed)
+    policy = HeuristicAgent(seed=seed, live_hints=live_hints)
     try:
         result = search(
             state,
@@ -107,10 +107,13 @@ class RootParallelStrategy:
         local: SearchStrategy,
         leaf_evaluator: LeafEvaluator,
         evidence_z: float | None = None,
+        live_hints: bool = False,
     ) -> None:
         """``local`` answers forced (single-candidate) roots in process;
-        ``evidence_z`` as in ``choose_root_action``."""
+        ``evidence_z`` as in ``choose_root_action``; ``live_hints`` as in
+        ``HeuristicAgent``, matching the caller's policy."""
         self._evidence_z = evidence_z
+        self._live_hints = live_hints
         self._cfg = config
         self._workers = workers
         self._local = local
@@ -132,7 +135,7 @@ class RootParallelStrategy:
         started = time.monotonic()
         deadline = None if timeout is None else started + timeout * _DEADLINE_FRACTION
         payload = pickle.dumps(
-            (state, perspective_team, root_target, legal, self._cfg, self._leaf),
+            (state, perspective_team, root_target, legal, self._cfg, self._leaf, self._live_hints),
             protocol=pickle.HIGHEST_PROTOCOL,
         )
         seeds = [self._rng.getrandbits(63) for _ in range(self._workers)]

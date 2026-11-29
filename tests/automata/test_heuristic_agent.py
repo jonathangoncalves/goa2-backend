@@ -27,7 +27,6 @@ from goa2.domain.models.effect import (
 from goa2.domain.models.unit import Hero
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID, UnitID
-from goa2.engine.map_logic import zones_between
 from goa2.engine.phases import commit_card
 from goa2.engine.setup import GameSetup
 
@@ -49,7 +48,9 @@ def _new_game_with(name: str) -> tuple[GameState, Hero]:
     return state, hero
 
 
-def test_position_score_uses_the_destination_zone_lane_on_multi_lane_maps() -> None:
+def test_position_score_counts_zones_away_from_the_battle_zone_on_multi_lane_maps() -> None:
+    """Where the wave is, not the enemy throne: heroes used to park in the
+    enemy base with nothing to do."""
     state = GameSetup.create_game(
         map_path="src/goa2/data/maps/across_the_river.json",
         red_heroes=["Razzle"],
@@ -57,16 +58,20 @@ def test_position_score_uses_the_destination_zone_lane_on_multi_lane_maps() -> N
         game_type="QUICK",
         seed=31,
     )
-    lane_id = "lane_2"
-    zone_id = state.board.lanes[lane_id][3]
-    destination = next(iter(state.board.zones[zone_id].hexes))
+    lane = state.board.lanes["lane_2"]
+    battle = state.battle_zone_for_lane("lane_2")
     for unit in (*state.teams[TeamColor.BLUE].heroes, *state.teams[TeamColor.BLUE].minions):
         state.remove_entity(str(unit.id))
+    agent = HeuristicAgent()
 
-    score = HeuristicAgent()._position_score(state, destination, TeamColor.RED)
+    def score(zone_id: str) -> float | None:
+        return agent._position_score(
+            state, next(iter(state.board.zones[zone_id].hexes)), TeamColor.RED
+        )
 
-    assert state.lane_of_zone(zone_id) == lane_id
-    assert score == 10.0 * zones_between(state, TeamColor.RED, lane_id, zone_id)
+    assert score(battle) == 0.0
+    assert score(lane[-1]) < 0.0  # the enemy base is no place to wait
+    assert score(lane[0]) < 0.0
 
 
 def _card(hero: Hero, card_id: str) -> Card:
@@ -628,3 +633,25 @@ def test_defense_passes_when_no_card_can_block() -> None:
     state, _ = _new_game()
     request = _defense_request(7, {"weak": 3, "strong": 6})
     assert HeuristicAgent().choose_input(state, request) == "PASS"
+
+
+def test_live_hints_open_with_the_heros_expert_card_and_training_does_not() -> None:
+    state, gydion = _new_game_with("Gydion")
+
+    live = HeuristicAgent(seed=1, live_hints=True).choose_planning(state, gydion).card
+    plain = HeuristicAgent(seed=1)
+
+    assert live.id == "prepare_spells"
+    # Training keeps no per-hero opening: the silver card ties with the others.
+    scores = {card.id: plain.score_card(state, gydion, card) for card in gydion.hand}
+    assert scores["prepare_spells"] <= max(scores.values())
+    assert len({round(score, 6) for score in scores.values()}) <= 2
+
+
+def test_live_hints_keep_attack_cards_and_prefer_moving_away_from_the_fight() -> None:
+    state, silverarrow = _new_game_with("Silverarrow")
+    agent = HeuristicAgent(live_hints=True)
+    score = {card.id: agent.score_card(state, silverarrow, card) for card in silverarrow.hand}
+
+    # disorient (green skill that can move) over snap_shot (red attack, no target).
+    assert score["disorient"] > score["snap_shot"]

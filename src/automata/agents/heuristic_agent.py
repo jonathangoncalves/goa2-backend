@@ -31,7 +31,6 @@ from goa2.domain.models.unit import Hero, is_hero_unit
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID, UnitID
 from goa2.engine.filters_hex import FastTravelDestinationFilter
-from goa2.engine.map_logic import zones_between
 from goa2.engine.phases import initiative_is_reversed
 from goa2.engine.rules import (
     can_perform_action_on_card,
@@ -58,6 +57,23 @@ _ACTION_PRIORITY = {
     ActionType.HOLD: 0,
 }
 
+# Live-bot hints (``HeuristicAgent(live_hints=True)``): what usually holds, as
+# small nudges, plus expert per-hero exceptions. Only the bot people play
+# against uses them; training keeps the plain heuristic so it can find its own.
+# With no enemy hero within this distance there is no fight to prepare for:
+_CONTACT_DISTANCE = 6
+# ...so getting into position beats a skill (cards scoring a movement) ...
+_LIVE_ADVANCE_BONUS = 0.5
+# ...and an attack card is worth keeping for the contact to come.
+_LIVE_KEEP_ATTACK_PENALTY = 0.5
+# Round-1 cards these heroes want first (Jonathan, 28/11/2026): Gydion fills
+# his spellbook, Snorri lays his runes, Ignatia picks the coin side,
+# Silverarrow's skill is a fast travel.
+_LIVE_OPENING_CARD_IDS = frozenset(
+    {"prepare_spells", "inscribe_the_runes", "equilibrium", "trailblazer"}
+)
+_LIVE_OPENING_BONUS = 1.5
+
 _POSITIONAL_ACTION_BASELINE = 3.5
 _POSITIONAL_GAIN_SCALE = 10.0
 _POSITIONAL_ACTION_CEILING = math.nextafter(float(_ACTION_PRIORITY[ActionType.SKILL]), -math.inf)
@@ -80,10 +96,11 @@ def _is_reversed_initiative(state: GameState) -> bool:
 
 
 class HeuristicAgent:
-    def __init__(self, seed: int = 0) -> None:
+    def __init__(self, seed: int = 0, *, live_hints: bool = False) -> None:
         import random
 
         self._rng = random.Random(seed)
+        self._live_hints = live_hints
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
@@ -184,17 +201,50 @@ class HeuristicAgent:
                     legal_targets=legal_attack_targets,
                     context=dodge_context,
                 )
-            scored_actions.append((score, is_primary))
+            scored_actions.append((score, is_primary, action))
         if not scored_actions:
             return 0.0
 
-        best_score = max(score for score, _ in scored_actions)
-        if any(is_primary for score, is_primary in scored_actions if score == best_score):
-            return best_score
-        # Primary card text generally resolves only for primary actions. Encode
-        # that preference solely as a tie-break, not as a material heuristic
-        # penalty that could hide a genuinely stronger secondary action.
-        return math.nextafter(best_score, -math.inf)
+        best_score = max(score for score, _, _ in scored_actions)
+        if not any(is_primary for score, is_primary, _ in scored_actions if score == best_score):
+            # Primary card text generally resolves only for primary actions.
+            # Encode that preference solely as a tie-break, not as a material
+            # heuristic penalty that could hide a stronger secondary action.
+            best_score = math.nextafter(best_score, -math.inf)
+        if self._live_hints:
+            best_score += self._live_card_hint(
+                state, hero, card, positions, {action for _, _, action in scored_actions}
+            )
+        return best_score
+
+    def _live_card_hint(
+        self,
+        state: GameState,
+        hero: Hero,
+        card: Card,
+        positions: list[Any],
+        actions: set[ActionType],
+    ) -> float:
+        """``actions``: what the card can do now."""
+        hint = 0.0
+        if state.round == 1 and card.id in _LIVE_OPENING_CARD_IDS:
+            hint += _LIVE_OPENING_BONUS
+        if not self._enemy_hero_in_reach(state, hero, positions):
+            if ActionType.MOVEMENT in actions:
+                hint += _LIVE_ADVANCE_BONUS
+            if card.primary_action == ActionType.ATTACK and ActionType.ATTACK not in actions:
+                hint -= _LIVE_KEEP_ATTACK_PENALTY
+        return hint
+
+    def _enemy_hero_in_reach(self, state: GameState, hero: Hero, positions: list[Any]) -> bool:
+        enemy_color = TeamColor.BLUE if hero.team == TeamColor.RED else TeamColor.RED
+        topology = get_topology_service()
+        return any(
+            topology.distance(own, position, state) <= _CONTACT_DISTANCE
+            for enemy in state.teams[enemy_color].heroes
+            for position in state.get_positions(str(enemy.id))
+            for own in positions
+        )
 
     def _card_action_score(self, action: ActionType, value: int, nearest_enemy: float) -> float:
         if action == ActionType.ATTACK:
@@ -638,6 +688,11 @@ class HeuristicAgent:
     def _action_score(self, state: GameState, request: InputRequest, option: Any) -> float:
         fallback = float(self._action_priority(option))
         action = option.metadata.get("type")
+        if action == ActionType.SKILL and self._live_hints and state.round == 1:
+            hero = state.get_hero(HeroID(str(state.current_actor_id or request.player_id)))
+            card = hero.current_turn_card if hero else None
+            if card is not None and card.id in _LIVE_OPENING_CARD_IDS:
+                return fallback + _LIVE_OPENING_BONUS
         if action not in (ActionType.MOVEMENT, ActionType.FAST_TRAVEL, ActionType.ATTACK):
             return fallback
 
@@ -702,6 +757,14 @@ class HeuristicAgent:
             return fallback
         gain = max(legal_scores) - current_score
         positional_score = _POSITIONAL_ACTION_BASELINE + gain / _POSITIONAL_GAIN_SCALE
+        if (
+            self._live_hints
+            and gain > 0
+            and not self._enemy_hero_in_reach(state, hero, state.get_positions(str(hero.id)))
+        ):
+            # Away from the fight, a move that gets the hero anywhere closer
+            # (toward the enemy throne or the nearest enemy) beats a skill.
+            return float(_ACTION_PRIORITY[ActionType.SKILL]) + gain / _POSITIONAL_GAIN_SCALE
         return min(positional_score, _POSITIONAL_ACTION_CEILING)
 
     def _basic_attack_score(
@@ -808,10 +871,10 @@ class HeuristicAgent:
         zid = self._zone_of(state, destination)
         if zid is None:
             return None
-        # Coarse push signal: how many zones this hex is toward the enemy throne.
-        # Zone-granular (0..~3 on a 5-zone lane) — the *strategic* signal.
-        lane_id = state.lane_of_zone(zid)
-        toward_enemy = zones_between(state, team, lane_id, zid) if lane_id else 0
+        # Coarse signal: how many zones this hex is from where the fight is
+        # (the battle zone holding the wave). It used to count zones toward the
+        # enemy throne, which parked heroes in the enemy base with nothing to do.
+        from_fight = _battle_zone_distances(state).get(zid, len(state.board.zones))
 
         # Intra-zone placement gradient: prefer landing closer to the nearest
         # enemy so the agent closes distance to fight instead of stalling. This
@@ -829,7 +892,7 @@ class HeuristicAgent:
             nearest = min(topology.distance(destination, e, state) for e in enemies)
             approach = max(0.0, 1.0 - nearest / 10.0)
 
-        return 10.0 * float(toward_enemy) + approach
+        return -10.0 * float(from_fight) + approach
 
     def _choose_upgrade(self, request: InputRequest) -> Any:
         players = request.context.get("players", {})
@@ -851,6 +914,31 @@ class HeuristicAgent:
                 pair = group.get("pair") or [d["id"] for d in group.get("card_details", [])]
                 return {"hero_id": hid, "card_id": pair[0]}
         return None
+
+
+_BATTLE_DISTANCE_CACHE: dict[tuple[str, frozenset[str]], dict[str, int]] = {}
+
+
+def _battle_zone_distances(state: GameState) -> dict[str, int]:
+    """Zones away from the nearest battle zone, walking zone neighbours."""
+    battle = frozenset(state.battle_zone_ids())
+    # Map geometry is static, so a named map caches per set of battle zones.
+    key = (state.board.map_id, battle)
+    if state.board.map_id and key in _BATTLE_DISTANCE_CACHE:
+        return _BATTLE_DISTANCE_CACHE[key]
+    distances = {zone_id: 0 for zone_id in battle if zone_id in state.board.zones}
+    frontier = list(distances)
+    while frontier:
+        following = []
+        for zone_id in frontier:
+            for neighbor in state.board.zones[zone_id].neighbors:
+                if neighbor in state.board.zones and neighbor not in distances:
+                    distances[neighbor] = distances[zone_id] + 1
+                    following.append(neighbor)
+        frontier = following
+    if state.board.map_id:
+        _BATTLE_DISTANCE_CACHE[key] = distances
+    return distances
 
 
 def _as_int(v: Any) -> int:

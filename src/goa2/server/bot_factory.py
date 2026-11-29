@@ -98,10 +98,11 @@ def agent_for_spec(
     if spec.kind == "random":
         return RandomAgent(seed=seed)
     if spec.kind == "heuristic":
-        return HeuristicAgent(seed=seed)
+        return HeuristicAgent(seed=seed, live_hints=True)
     if spec.kind == "ismcts":
         settings = spec.search or SearchSettings()
-        policy = HeuristicAgent(seed=seed)
+        # Live hints only for classic bots: a learned bot's own policy decides.
+        policy = HeuristicAgent(seed=seed, live_hints=settings.artifact is None)
         prior: SearchPolicy = HeuristicPrior(policy)
         leaf: LeafEvaluator = HeuristicLeafEvaluator()
         if settings.artifact is not None:
@@ -199,6 +200,7 @@ def agent_for_spec(
                 local=strategy,
                 leaf_evaluator=leaf,
                 evidence_z=PROD_EVIDENCE_Z,
+                live_hints=True,
             )
         return ISMCTSAgent(
             config,

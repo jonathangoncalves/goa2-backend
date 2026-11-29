@@ -379,6 +379,9 @@ def test_tensor_cache_manifest_is_bound_to_schema_and_chunk_size(tmp_path: Path)
     first = open_indexed_dataset(source, cache, training_chunk_size=2)
     first_chunk = cache / first.game("game-7").training_chunks[0].path
     first_inode = first_chunk.stat().st_ino
+    # Keep replaced chunks open: a deleted file's inode number is otherwise
+    # free for the rebuilt file, which made the inode comparisons flaky.
+    first_handle = first_chunk.open("rb")
     wrong_schema = first.manifest.model_dump(mode="json")
     wrong_schema["tensor_schema_digest"] = "0" * 64
     wrong_manifest = IndexedDatasetManifest.model_validate_json(json.dumps(wrong_schema))
@@ -387,7 +390,10 @@ def test_tensor_cache_manifest_is_bound_to_schema_and_chunk_size(tmp_path: Path)
     schema_rebuilt = open_indexed_dataset(source, cache, training_chunk_size=2)
     schema_rebuilt_chunk = cache / schema_rebuilt.game("game-7").training_chunks[0].path
     schema_rebuilt_inode = schema_rebuilt_chunk.stat().st_ino
+    schema_rebuilt_handle = schema_rebuilt_chunk.open("rb")
     second = open_indexed_dataset(source, cache, training_chunk_size=1)
+    first_handle.close()
+    schema_rebuilt_handle.close()
 
     assert first.manifest.tensor_schema_digest == TensorFeatureSchema.current().digest
     assert schema_rebuilt.manifest.tensor_schema_digest == TensorFeatureSchema.current().digest

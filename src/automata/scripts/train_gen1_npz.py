@@ -262,7 +262,8 @@ def main() -> None:
             "dirty_tree_hash": dirty,
         },
     )
-    (args.out / "split.json").write_text(json.dumps(split, indent=0))
+    # Beside the artifact, not inside it: the artifact loader rejects unknown files.
+    args.out.with_name(args.out.name + ".split.json").write_text(json.dumps(split, indent=0))
     print(f"exported {args.out} model_digest {exported.model_digest}", flush=True)
 
 

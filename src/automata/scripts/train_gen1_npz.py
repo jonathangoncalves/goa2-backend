@@ -137,6 +137,11 @@ def main() -> None:
         default=1,
         help="train on every Kth game (2 = half), for learning curves",
     )
+    parser.add_argument(
+        "--split",
+        type=Path,
+        help="split.json of an earlier run: train on its games, measure on its held out",
+    )
     args = parser.parse_args()
     if args.out.exists():
         raise SystemExit(f"{args.out} already exists")
@@ -180,6 +185,13 @@ def main() -> None:
         # tenth training game so "did it learn" is still measured on unseen games.
         n = args.holdout_every or 10
         held_out, train = held_out + train[::n], [game for i, game in enumerate(train) if i % n]
+    if args.split:
+        saved = json.loads(args.split.read_text())
+        train, held_out = ([NpzGame(Path(p)) for p in saved[k]] for k in ("train", "held_out"))
+    split = {
+        "train": [str(g.directory) for g in train],
+        "held_out": [str(g.directory) for g in held_out],
+    }
     train = train[:: args.train_every]
     winners = {game.directory: str(game.meta["winner"]) for game in (*train, *held_out)}
     train_chunks = _chunks(train)
@@ -250,6 +262,7 @@ def main() -> None:
             "dirty_tree_hash": dirty,
         },
     )
+    (args.out / "split.json").write_text(json.dumps(split, indent=0))
     print(f"exported {args.out} model_digest {exported.model_digest}", flush=True)
 
 

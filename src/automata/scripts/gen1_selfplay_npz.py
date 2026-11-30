@@ -45,9 +45,10 @@ _Job = tuple[NativeGenerationGame, NativeGenerationConfig, Path, str | None]
 def _play(job: _Job) -> str:
     import torch
 
-    from goa2.bootstrap import register_all_effects
+    from automata.runtime.effects import register_all_effects
 
     torch.set_num_threads(1)
+    # Every hero module, test fixtures included: the canonical Gen1 scope counts them.
     register_all_effects()
     game, config, directory, parent = job
     started = time.perf_counter()

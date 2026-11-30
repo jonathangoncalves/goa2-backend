@@ -131,6 +131,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.out.exists():
         raise SystemExit(f"{args.out} already exists")
+    from automata.runtime.effects import register_all_effects
+
+    # Every hero module, test fixtures included: the canonical Gen1 scope counts them.
+    register_all_effects()
 
     config = NativeTrainerConfig(
         seed=args.seed,

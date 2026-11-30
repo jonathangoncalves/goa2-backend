@@ -39,6 +39,8 @@ def main() -> None:
 
     from automata.agents.heuristic_agent import HeuristicAgent
     from goa2.bootstrap import register_all_effects
+    from goa2.domain.hex import Hex
+    from goa2.domain.input import selection_value
     from goa2.domain.types import HeroID
     from goa2.server.replay import effective_indices, load_replay, rebuild_session_for_rewind
 
@@ -70,6 +72,8 @@ def main() -> None:
                     kind = "CARD"
                     bot = planned.card.id if planned.card is not None else str(planned.kind)
                     human = decision.get("card")
+                    legal = {_norm(card.id) for card in hero.hand}
+                    zone = None
                 else:
                     request = session.advance().input_request
                     if request is None or len(request.options or []) + request.can_skip < 2:
@@ -77,11 +81,25 @@ def main() -> None:
                     kind = request.request_type.value
                     bot = agent.choose_input(state, request)
                     human = decision.get("sel")
+                    legal = {_norm(selection_value(option)) for option in request.options}
+                    legal |= {_norm(option.id) for option in request.options}
+                    if request.can_skip:
+                        legal.add(_norm("SKIP"))
+                    zone = None
+                    if isinstance(human, dict) and isinstance(bot, dict) and "q" in human:
+                        zone = state.board.get_zone_for_hex(
+                            Hex(q=human["q"], r=human["r"], s=human["s"])
+                        ) == state.board.get_zone_for_hex(Hex(q=bot["q"], r=bot["r"], s=bot["s"]))
             except Exception as exc:  # an old replay may not rebuild on today's engine
                 rows.append(
                     {"game": game_id, "index": index, "error": f"{type(exc).__name__}: {exc}"}
                 )
                 break
+            if _norm(human) not in legal:
+                # The rebuilt request is not the one the human answered (an
+                # older engine took another path here): not comparable.
+                rows.append({"game": game_id, "index": index, "misaligned": kind})
+                continue
             rows.append(
                 {
                     "game": game_id,
@@ -93,12 +111,15 @@ def main() -> None:
                     "human": human,
                     "bot": bot,
                     "agree": _norm(human) == _norm(bot),
+                    "same_zone": zone,
                 }
             )
         done = [row for row in rows if row.get("game") == game_id and "agree" in row]
         errors = [row for row in rows if row.get("game") == game_id and "error" in row]
+        skipped = sum(1 for row in rows if row.get("game") == game_id and "misaligned" in row)
         print(
             f"{game_id} {hero_id}: {sum(r['agree'] for r in done)}/{len(done)} agree"
+            + (f", {skipped} misaligned skipped" if skipped else "")
             + (
                 f"; stopped at decision {errors[0]['index']}: {errors[0]['error']}"
                 if errors
@@ -113,6 +134,12 @@ def main() -> None:
     print(f"total: {sum(hits.values())}/{len(scored)} agree")
     for kind, count in totals.most_common():
         print(f"  {kind:22s} {hits[kind]:3d}/{count:<3d} ({100 * hits[kind] / count:.0f}%)")
+    zones = [row for row in scored if row.get("same_zone") is not None]
+    if zones:
+        same = sum(row["same_zone"] for row in zones)
+        print(
+            f"  hex choices in the same zone: {same}/{len(zones)} ({100 * same / len(zones):.0f}%)"
+        )
     args.out.write_text(json.dumps(rows, indent=1, default=str))
 
 

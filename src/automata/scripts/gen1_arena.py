@@ -92,11 +92,12 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
 
     torch.set_num_threads(1)
     from automata.harness.game_runner import DEFAULT_MAP, continue_game
+    from automata.runtime.effects import register_all_effects
     from automata.search.heuristic import HeuristicLeafEvaluator
-    from goa2.bootstrap import register_all_effects
     from goa2.domain.models import TeamColor
     from goa2.engine.setup import GameSetup
 
+    # Every hero module, test fixtures included: the canonical Gen1 scope counts them.
     register_all_effects()
     heroes = random.Random(seed).sample(pool.split(","), 2 * size)
     state = GameSetup.create_game(

@@ -1,0 +1,327 @@
+# Bot do GoA2 por dentro
+
+> Documento vivo do trabalho de IA no fork ludoroo (branch `ludoroo-ai`): decisões, números e histórico. Fica no git; a página no claude.ai é só uma cópia opcional. Regra: toda decisão, número ou mudança importante entra aqui, com uma linha nova em "O que mudou".
+
+O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até 29/11, nunca tinha rodado até o fim. Aqui está como cada peça pensa, o que ele já testou e o que mudamos na nossa máquina para o bot aprender.
+
+## O que mudou
+
+- **v17 · 30/11** — A documentação passa a viver no git (`docs/ia/`); a página no claude.ai fica opcional. Quinta partida (Wasp): o vermelho ganhou por push com 3 vidas contra 6, e os bots dos dois times iam sempre no herói. Decisão: herói e lacaio valem o mesmo na escolha de alvo, e o push fica para a rede aprender. Caso da Misa (R5T3): a conta estava certa e o lance era apertado, então nada de regra nova. Arena híbrida pronta. Ritmo real no Python 3.14: ~98 partidas por hora nas duas máquinas.
+- **v16 · 30/11** — Primeira volta do aprendizado: 522 partidas (g0 e g1), a rede acerta quem ganha em ~64%, mas perdeu do bot de hoje (1 de 60 guiando tudo; 8 de 30 só avaliando). O Mac entrou na geração de partidas. Python 3.14: ~1,5× mais rápido, mesma partida, já migrado. O cabo de rede estava a 10 Mbit/s.
+- **v15 · 29/11** — Terceira e quarta partidas: corrigidos o "repetir?" da Cleave sem alvo, a Wasp parada na base e o Swift que não renascia; a viagem rápida virou dica fraca do bot ao vivo. Fim dos ajustes à mão. A rede pequena perdeu feio avaliando logo após a jogada (11 de 60). O treino Gen1 agora grava tensores compactos e treina na GPU; a primeira geração (g0) está rodando. Bateria de testes: de 42 para 3,7 minutos.
+- **v14 · 29/11** — Noite de trabalho sozinho: o motor deixou de oferecer ataque ou magia sem alvo; o treino do ludoroo se mostrou lento demais para uma noite; um experimento com uma rede de avaliação pequena, treinada em 15 mil partidas, prevê melhor quem ganha, mas empatou 51 a 49 contra o bot de hoje. Novo confronto rodando.
+- **v13 · 29/11** — Interação 2, parte 2, pela segunda partida: os bots iam para a base inimiga e ficavam dançando lá; agora a posição conta distância até a zona de batalha. O bot ao vivo ganhou dicas fracas (avançar longe da luta, guardar carta de ataque) e as prateadas de abertura de Gydion, Snorri, Ignatia e Silverarrow; o treino fica sem elas. Gabarito com 9 casos: 85% no bot ao vivo.
+- **v12 · 28/11** — Interação 2, parte 1: no empate do mesmo time, decidem os empatados. A heurística perdeu as regras de estilo (dourada pela iniciativa, andar acima de qualquer habilidade) e ficou com as de erro (ataque sem alvo, defesa com a menor carta que segura). A busca só contraria a heurística com evidência. Novo gabarito de jogadas de especialista: de 17% para 44%.
+- **v11 · 28/11** — GPU no roteiro, assim que o ganho dela for considerável: treino na placa quando os dados estiverem em tensores (testando uma rede maior), depois a rede dentro da busca avaliando tabuleiros em lote.
+- **v10 · 28/11** — Interação 1 feita: motor 2,2× mais rápido num núcleo (mesma partida, lance por lance) e cada decisão pensada em vários processos ao mesmo tempo. Com 5 s por decisão, o 3v3 foi de 3 para 76 simulações e o 2v2 de 6 para 75. Servidor de teste reiniciado com 14 núcleos.
+- **v9 · 28/11** — Roteiro combinado: bot jogável em 3 interações (busca mais rápida e em vários núcleos, depois ajustes com o seu feedback), aprendizado em seguida. Estado compacto do motor adiado.
+- **v8 · 28/11** — Piloto parado antes da preparação. Diagnóstico: cada decisão grava uma foto do tabuleiro de ~740 KB em texto, que depois é relida umas 6 vezes num núcleo só. Plano: gravar tensores compactos já no processo que jogou.
+- **v7 · 28/11** — Upstream trazido para a branch. Travamento das minas da Min corrigido. Partidas que falham são puladas em vez de derrubar a rodada. Piloto de 16 partidas LONG rodando durante a noite. Novo gargalo: preparar os dados para o treino.
+- **v6 · 28/11** — Gerador de partidas em paralelo pronto (passo 2). O primeiro teste achou um travamento da busca com as minas da Min. Custo do 2v2 e do 3v3 com 32 simulações.
+- **v5 · 28/11** — Treino em 2v2 e 3v3 com heróis sorteados de um pool tirado do Guardzin, nada de 1v1 ou confronto fixo. Custo de uma rodada medido em cada formato.
+- **v4 · 28/11** — Bot ao vivo passa a pensar 5 s por decisão (antes 2 s; máximo agora 15 s). Passo 4 do plano atualizado com o que sobrou no profiler. Este histórico.
+- **v3 · 28/11** — Resultado do profiler e duas otimizações no motor (2,1–2,2× mais rápido, mesma partida). Quantas simulações o bot faz de verdade. RAM por partida.
+- **v2 · 28/11** — Decisões: treinar e medir sempre em LONG; sinal de aprendizado em duas etapas.
+- **v1 · 28/11** — Primeira versão: como os bots pensam, ciclo de treino, gerações do ludoroo, plano para acelerar.
+
+## Roteiro
+
+Primeiro um bot que pareça pensar, depois um bot que aprende. Antes da interação 1, no 3v3, cada simulação custava mais de 1 segundo: com 5 s por decisão o bot fazia só 3 simulações e na prática jogava a heurística com ruído. Agora faz umas 76.
+
+| Etapa | O que entra | Resultado esperado |
+|---|---|---|
+| Interação 1 | Simulação mais rápida no motor, sem mudar nenhum resultado: coordenadas sem revalidar, clonar o estado sem copiar as 572 casas, conferir progresso sem serializar o jogo inteiro. Busca de cada decisão em vários núcleos ao mesmo tempo. | **Feito em 28/11.** 3v3: de 3 para 76 simulações por decisão. 2v2: de 6 para 75 com 7 núcleos. Ficou abaixo dos 100 a 300 estimados para o 3v3; veja a tabela abaixo. |
+| Interações 2–3 | Você joga 2v2 e 3v3 contra o bot e aponta as jogadas ruins; ajuste da heurística, do tempo e de quanto ele olha à frente. | Bot minimamente jogável. **Parte 1 feita em 28/11:** a primeira partida mostrou todos abrindo com a dourada e o empate do time decidido por quem não estava empatado; ambos corrigidos. A medição mostrou que nas jogadas calmas a busca escolhia no ruído; agora ela só contraria a heurística com evidência. Coisas como a prateada do Gydion na R1T1 só a rede treinada vai enxergar. **Feito em 29/11:** depois da quarta partida, os erros que sobraram ficam para o bot descobrir treinando. |
+| Depois | Dados em tensores compactos gravados por quem jogou, loop automático gerar → treinar → arena, uma geração por noite. | Bot que aprende. **Em andamento desde 29/11:** o formato compacto e o treino na GPU estão prontos; g0 e g1 viraram rede (ainda perde do bot de hoje) e a g2 está jogando. O loop automático ainda não existe; cada passo é um comando. Prazo incerto: semanas para superar a busca bem afinada. |
+| GPU, assim que compensar | Entra em dois momentos, nesta ordem. Primeiro o treino da rede na placa, logo que os dados estiverem em tensores, testando uma rede maior que a atual (camadas de 32 e 64, 2 de profundidade). Depois, a rede dentro da busca: os tabuleiros pedidos por todos os processos de busca e partidas paralelas vão juntos, numa chamada só à placa. | **Treino na placa feito em 29/11:** um lote de 64 decisões leva 80 ms na GPU e 300 ms na CPU. A rede maior só fica se ganhar da menor na arena. Depois vem o ganho grande: a simulação para de jogar duas rodadas com a heurística e passa a perguntar à rede quem está ganhando. |
+
+### Noite de 28 para 29/11
+
+**Regra do motor:** ataque ou habilidade cujo primeiro passo obrigatório não tem nenhuma opção (sem alvo) não aparece mais no menu. Para saber, o motor ensaia a escolha numa cópia do jogo até a primeira decisão. Vale também para as magias do Gydion: magia de ataque sem alvo não pode ser lançada, e antes ela era gasta sem fazer nada.
+
+**Treino do ludoroo:** uma partida 2v2 LONG leva uns 12 minutos para ser jogada e cerca de 1 hora para ser validada no fim, porque a gravação passa de 6 GB de texto. Numa noite não dá para treinar nada assim; o conserto é o formato compacto que está no roteiro.
+
+**Experimento, uma rede de avaliação pequena:** cada situação vira 106 números públicos (vidas, moedas, níveis, minions na zona de batalha, distância de cada herói até ela, cartas na mão). A heurística jogou 15 mil partidas contra si mesma em 85 minutos, e uma rede pequena treinada na GPU aprendeu a prever o vencedor.
+
+| Medida | Rede | Conta de material de hoje |
+|---|---|---|
+| Acerta o vencedor, 1.500 partidas fora do treino | 65,6% | 63,1% |
+| Erro da previsão (log-loss, menor é melhor; chute = 0,693) | 0,596 | 0,620 |
+| Confronto 2v2, a rede no fim de cada simulação de 2 rodadas: 100 partidas em pares, com lados trocados | 51 vitórias | 49 |
+| Confronto 2v2, a rede logo após cada jogada, no lugar das 2 rodadas, 3 s por decisão para os dois: 60 partidas | 11 vitórias (18%) | 49 |
+
+A rede prevê um pouco melhor, mas no lugar em que entrou não mudou a jogada: depois de 2 rodadas jogadas pela heurística, as situações ficam parecidas qualquer que tenha sido a escolha. Logo após cada jogada ela perdeu feio (18%, intervalo de 11% a 30%), mesmo com a busca fazendo muito mais simulações. Conclusão: 106 números são pouco para avaliar uma posição sem simular o que vem depois. Esse papel fica para a rede grande do Gen1, que lê o tabuleiro inteiro.
+
+### Terceira e quarta partidas, 29/11
+
+Na terceira, de Xargatha, a busca pegou bem os seus descuidos (Swift e Tigerclaw te mataram duas vezes). Os erros apontados viraram correções:
+
+- **Repetir da Cleave:** o motor perguntava "repetir?" mesmo quando o único herói ao lado estava imune (Tigerclaw na Blend into Shadows). Agora só pergunta se a repetição tem alvo. O defeito vinha de antes do nosso trabalho.
+- **Wasp na base:** ela escolhia viagem rápida e depois pulava o destino, por 6 turnos seguidos. A nota de posição era negativa longe da luta e pular valia zero; agora qualquer destino vale mais que pular. Refeitas as 6 decisões da partida, o bot novo sai da base em todas.
+- **Renascer:** o Swift passou a vez de renascer uma vez sem ganhar nada; agora renasce sempre que pode.
+- **Viagem rápida:** o consenso entrou como dica fraca do bot ao vivo: viagem rápida em vez de andar, salvo quando andar entra numa zona com inimigo ou o movimento da carta faz algo próprio. Na terceira partida os bots já seguiam o consenso em 20 das 22 vezes em que ele valia.
+
+Gabarito de especialista com 10 casos: 90% no bot ao vivo. Na quarta partida, de Silverarrow, sobraram erros pequenos; a partir daqui, o bot aprende sozinho.
+
+### Treino Gen1 em tensores compactos, 29/11
+
+Cada decisão agora vira, no próprio processo que jogou, os mesmos tensores que o treino lê, gravados compactados por partida. O treino lê direto deles, na GPU. O que se perde é a trilha de auditoria do formato antigo (recibos e reprodutibilidade byte a byte); o que fica: só partidas com vencedor são publicadas, as metas conferem com as jogadas legais, e as seeds de validação nunca entram no treino.
+
+| Medida | Antes | Agora |
+|---|---|---|
+| Espaço por decisão gravada | ~740 KB de texto | 3,2 KB |
+| Preparar uma partida para o treino | ~1 h, 1 núcleo | nada: já sai pronta |
+| Converter uma decisão em tensores | ~175 ms | ~33 ms |
+| Treinar um lote de 64 decisões (ida e volta) | 380 ms, só CPU | 80 ms na GPU |
+
+No caminho apareceu um defeito antigo do fork: toda partida com Wuk quebrava na hora em que ela limpava árvores, porque o codificador procurava as árvores entre as unidades. Corrigido.
+
+**Primeira geração (g0):** 330 partidas LONG, 300 de treino e 30 de validação, 2 em 3v3 para cada 2v2, heróis sorteados entre os 11 mais jogados, 32 simulações por decisão com a busca heurística como professora. Resultado na seção seguinte.
+
+### Primeira volta do aprendizado, 29 e 30/11
+
+**Partidas arrastadas:** a primeira tentativa da g0 sorteava toda jogada a partir das visitas da busca, e as partidas iam a 19–20 rodadas (só 1 em 54 terminou até a 10ª). Agora o sorteio vale só na rodada 1 e depois o bot joga a melhor: mediana de 12 rodadas. As 54 partidas arrastadas ficaram fora do treino.
+
+**Gerações:** g0 com 329 partidas em 7,5 h (13 núcleos) e g1 com mais 193 durante a noite, sem nenhuma falha. Dois defeitos achados no caminho e corrigidos: o renascimento de minion em duas etapas perguntava a casa de novo quando a busca copiava o jogo, e o modelo exportado não carregava depois da primeira partida de cada processo (heróis de teste Knight e Rogue entrando na lista no meio).
+
+| Modelo, medido nas 30 partidas de validação | Acerta quem ganha | Erro (0,693 = chute) |
+|---|---|---|
+| Chute fixo no lado que mais ganhou | 53,5% | — |
+| g0, rede padrão (camadas 32/64) | 61,7% | 0,649 |
+| g0, rede maior (64/128) | 64,3% | 0,621 |
+| g0, aprendizado mais lento | 62,1% | 0,644 |
+| **g0+g1 (492 partidas), rede maior** | **64,5%** | **0,608** |
+
+A parte que sugere jogadas quase não aprendeu, e não por falha da rede: com 32 simulações a busca espalha as visitas quase por igual, então a "resposta certa" já é quase um chute (erro mínimo possível 0,938 contra 1,008 do chute; a rede chegou a 0,984).
+
+| Confronto 3v3 contra o bot de hoje (3 s por decisão, pares com lados trocados) | Vitórias do modelo |
+|---|---|
+| g0, a rede guia tudo (jogadas a olhar, continuação, avaliação) | 1 de 60 (2%) |
+| g0, busca de hoje e a rede só avalia quem está ganhando | 7 de 30 (23%) |
+| g0+g1, rede maior, só avaliando | 8 de 30 (27%) |
+
+**Por que perdeu:** não faltou simulação ao modelo (fez 8–9 por decisão; o bot de hoje, com 1 núcleo e 3 s, fez 2, o que o deixa quase igual à heurística com as dicas do bot ao vivo). Guiando tudo, a rede quase não sabe sugerir jogadas, então a busca e as continuações ficam perto do aleatório. Só avaliando, 64% de acerto ainda não substitui 2 rodadas jogadas de verdade mais a conta de material. É o mesmo padrão da rede pequena, cujo único empate veio mantendo as 2 rodadas jogadas e usando a rede só no fim.
+
+**Próximos passos:** (1) mais partidas, agora com o Mac ajudando; (2) testar a rede grande no fim das 2 rodadas jogadas pela heurística; (3) tarefas extras para a rede (moedas e mortes da rodada), a etapa 1 do sinal por etapas; (4) mais simulações por decisão, para metas de jogada menos indecisas.
+
+### Mais rápido sem mudar regra: Python 3.14, 30/11
+
+A mesma partida, com a mesma seed, em cada versão do Python; o estado final saiu idêntico em todas. Médias de 2 rodadas, em segundos:
+
+| Versão | 3 partidas só com heurística | 2 rodadas com busca |
+|---|---|---|
+| 3.11, a que usávamos | 23,0 | 61,4 |
+| 3.11 com Pydantic novo | 21,9 | 59,1 |
+| **3.14** | **14,0** | **39,8** |
+| 3.15 | 14,4 | 39,1 |
+| 3.15 com JIT | 13,6 | 41,6 |
+
+Cerca de 1,5× vindo do Python, mais do que testes de laço puro sugeriam, porque o motor cria e copia muitos objetos. Migrado para o 3.14 aqui e no Mac; a bateria completa passa (5.577 testes, agora em 6 minutos). O backend principal segue no 3.11. O PyPy não serve: o PyTorch não roda nele e o Pydantic fica mais lento.
+
+**Duas máquinas:** o MacBook Pro (M3 Pro, 11 núcleos) gera partidas o dia todo, cerca de 49 por hora no 3.11, e elas vêm para cá a cada 10 minutos. Este PC fica com pelo menos 30% livre das 8h30 às 19h30 e usa tudo à noite; o treino roda na GPU daqui. Descoberto no caminho: o cabo de rede deste PC estava negociando 10 Mbit/s; reencaixado, voltou a 1000.
+
+Testes: a bateria rápida roda em 3,7 minutos em 14 processos e deixa de fora só os dois arquivos que treinam redes de verdade (11 minutos ou mais cada), que rodam quando o código do Gen1 muda. O teste que falhava às vezes comparava números de arquivo que o sistema reaproveita; corrigido.
+
+### Quinta partida, de Wasp, 30/11
+
+Partida `97a0a0155cba`: você (Wasp), Misa e Swift contra Garrus, Gydion e Tigerclaw, 3v3 LONG. **O vermelho ganhou por push na R7T1 com 3 vidas contra 6**: perdeu a troca de mortes e ganhou a guerra de lacaios.
+
+| Lance | Quem matou | Quem morreu | Dava para defender? |
+|---|---|---|---|
+| R2T2 | Gydion | Wasp | Não (precisava 4, tinha 1) |
+| R4T3 | Wasp | Gydion | Não (precisava 3, tinha 2) |
+| R4T4 | Garrus | Wasp | Não (precisava 8) |
+| R5T1 | Swift | Tigerclaw | Não (precisava 5, a melhor tinha 4) |
+| R5T3 | Gydion | Misa | Sim, mas era um lance apertado (abaixo) |
+| R6T3 | Gydion | Swift | Não (segurou o 1º ataque, ficou sem carta para o 2º) |
+
+| Fim da rodada | Lacaios na zona (vermelho × azul) | O que aconteceu |
+|---|---|---|
+| R1 | 4 × 4 | empate |
+| R3 | 4 × 3 → 4 × 2 | a Wasp matou um; a batalha do fim da rodada tirou outro |
+| R4 | 4 × 2 → push | o azul estava 2 contra 4 e nenhuma das suas 12 ações atacou lacaio; a lane recuou de Mid para BlueBeach |
+| R5–R6 | 5 × 5 → 2 × 2 | troca dos dois lados |
+| R7T1 | 2 × 0 → fim | Wasp e Misa mataram os dois últimos; push final |
+
+**O que a partida mostrou:** quem ganhou a guerra de lacaios foi o humano. Os bots dos dois times iam no herói sempre que havia um ao alcance; o azul passou da R2 à R5 sem matar nenhum lacaio. Quando herói e lacaio estavam no mesmo ataque, a Misa escolheu o lacaio na R7T1, porque a busca viu a vitória imediata: o push só aparece para o bot quando já é o fim do jogo.
+
+**Causa, no código:** a regra de bolso dava 10 pontos a herói e 5 a lacaio. A nota da simulação conta vida (1 por contador), ouro (0,1) e lacaio no tabuleiro (0,25); a posição da lane não entra, só um bônus pequeno no efeito imediato da jogada.
+
+**Decisão do Jonathan, 30/11:** não pôr a lane na nota; o push fica para a rede aprender com quem ganha. Na escolha de alvo, herói e lacaio passam a valer o mesmo, com desempate por sorteio (`60ad569`, bot ao vivo e treino). A nota da simulação ficou como estava. Partidas de treino geradas a partir daí usam a regra nova; cada partida grava a versão do código.
+
+**Misa na R5T3:** a conta do motor estava certa. Magic Missile 1 + upgrade do Gydion 1 dá ataque 2; com −1 do lacaio, ela precisava de defesa 3. Tinha a Sudden Breeze (5) e a Living Tornado (3) e passou. Ao redor estavam Tigerclaw (com Combat Reflexes, ataque 4+1, na mão) e Garrus, e se defendesse ela ficaria sem carta no turno 4. Repetida com 15 s, a busca passou em 2 de 4 vezes. Jogando o resto até a R6, a heurística mostra o mesmo: defendendo com a verde ela morre depois e o vermelho fica 1 a 2 vidas atrás; passando, o saldo fica entre −1 e +1. **Lance apertado, sem regra nova.** O bot sabe as cartas que restam na mão de cada um (no GoA2 isso é público por eliminação); o que ele sorteia é qual delas cada um vai jogar.
+
+**Arena híbrida (`92783b9`):** é a busca de hoje com o rollout de 2 rodadas, e no fim a rede avalia a próxima fronteira estável no lugar da conta de material. Na partida de teste, com 3 s por lance, cada lado fez só 1 a 2 simulações por decisão, então a nota da rede quase não pesou. O confronto de verdade vai com mais tempo por lance.
+
+**Ritmo real com o Python 3.14:** das 10h50 às 15h35 a g2 ganhou 466 partidas, ~98 por hora somando este PC (11 núcleos de dia) e o Mac (10). No 3.11, à noite, as duas faziam ~91.
+
+### Simulações por decisão, com 5 s para pensar
+
+Uma rodada LONG de bot contra bot, contando em cada decisão quantas simulações completas a busca fez antes do tempo acabar. 2v2: Arien e Brogan contra Wasp e Tigerclaw. 3v3: os mesmos e mais Garrus e Silverarrow.
+
+| Versão | 2v2 | 3v3 |
+|---|---|---|
+| Antes (1 núcleo) | 6,4 | 3,3 |
+| Motor mais rápido (1 núcleo) | 11,8 | 6,2 |
+| Motor mais rápido + 7 núcleos | 75 | 40 |
+| Motor mais rápido + 14 núcleos | não medido | 76 |
+
+Para passar de 100 no 3v3 há três alavancas: dar 10 s por decisão (dobra as simulações), olhar uma rodada à frente em vez de duas (cada simulação custa perto da metade, mas o bot enxerga menos) e, mais adiante, trocar o fim de cada simulação por uma rede que estima quem está ganhando. As duas primeiras ficam para a próxima interação, porque mudam como o bot joga e dependem do que você sentir jogando contra ele.
+
+Decidido em 28/11: o motor continua o mesmo, só mais rápido. Deixar o estado compacto (mapa e cartas por id) ficou para depois, porque desfazer uma jogada já leva 2 a 3 ms e não muda nada para quem joga. Toda otimização é conferida jogando a mesma partida, com a mesma seed, e comparando o estado final.
+
+## Três camadas
+
+Toda IA de jogo de tabuleiro desse tipo tem as mesmas três partes. A diferença entre os bots é qual delas está ligada.
+
+| Camada | O que é | Estado |
+|---|---|---|
+| Motor de regras: o jogo em código | Diz o que é legal e o que acontece depois de cada jogada. É o nosso backend. | pronto |
+| Busca: o “pensar” | Antes de jogar, simula várias continuações e vê qual deu melhor. É o ISMCTS. | pronto, joga hoje |
+| Rede neural: a “intuição” | Olha o tabuleiro e chuta quais jogadas são boas e quem está ganhando. | treinada; ainda perde do bot de hoje |
+
+## Os bots que já jogam
+
+Na criação da partida, cada herói pode virar bot com `"kind": "random"`, `"heuristic"` ou `"ismcts"`. O bot joga sozinho no servidor.
+
+### random
+
+Sorteia entre as jogadas legais. Serve só de piso: qualquer bot que perca dele está quebrado.
+
+### heuristic
+
+Regras escritas à mão. Olha só a decisão atual, sem pensar adiante. Herói e minion valem o mesmo como alvo (até 30/11 o herói valia o dobro), avança para o trono e defende quando ia morrer. Ao escolher a ação da carta, a prioridade é esta:
+
+Ataque 5 · Skill 4 · Fast travel 3,5 · Movimento 3 · Defesa 2 · Clear 1 · Hold 0
+
+### ismcts
+
+Usa a heurística como avaliador, mas antes de cada decisão simula continuações: o padrão pede 200, dentro de um limite de tempo. Cada simulação joga duas rodadas inteiras com a heurística, então o limite de tempo chega bem antes das 200. Medido com 5 s por decisão: no 3v3 eram 3 simulações e agora são 76 (motor mais rápido e 14 núcleos); no 2v2, 6 e agora 75 (7 núcleos). É dele que o treino parte.
+
+## Como o ISMCTS escolhe uma jogada
+
+MCTS é a busca que o AlphaGo usava. O “IS” (*information set*) é a adaptação para cartas escondidas: o bot não vê a mão do adversário, então a cada simulação ele sorteia uma mão possível, coerente com o que já foi revelado na mesa. Assim ele joga sem trapacear e, de quebra, aprende a se proteger contra várias mãos diferentes.
+
+*[Diagrama: Uma iteração do ISMCTS: sorteia as mãos ocultas, desce na árvore, expande uma jogada nova, avalia a posição e devolve o resultado. Repete até 200 vezes e joga a mais visitada.]*
+
+*Uma iteração da busca. O passo 4 é onde a heurística vive hoje: ela olha a posição alguns passos à frente (horizonte 2) e dá uma nota. É exatamente esse encaixe que a rede neural vai ocupar.*
+
+O passo 2 tem um equilíbrio embutido: a busca visita mais as jogadas que vêm dando resultado, mas reserva visitas para as pouco testadas, para não se prender cedo demais numa ideia. No fim, a jogada mais visitada é a escolhida, e as proporções de visita (por exemplo, 60% na jogada A e 30% na B) são justamente o que a rede vai aprender a imitar.
+
+## Onde entra o aprendizado
+
+Os vídeos de “IA aprendendo a jogar” quase sempre mostram aprendizado por reforço puro: o agente tenta, ganha ou perde pontos e ajusta. Funciona, mas pede milhões de tentativas. O fork usa a receita do AlphaZero, que mistura busca com rede. Os termos que você já viu se encaixam assim:
+
+| O que você viu nos vídeos | Como aparece aqui |
+|---|---|
+| Recompensa | Só no fim: vitória ou derrota do time. Não há pontinho por matar minion. |
+| Imitação, direcionamento | **Bootstrap.** Antes de jogar sozinha, a rede copia as escolhas do bot heurístico em milhares de partidas. Tira a rede do zero. |
+| Reforço, tentativa e erro | **Self-play.** A busca, já usando a rede, joga contra si mesma. Cada partida gera exemplos novos. |
+| “A IA ficou melhor” | **Arena.** O modelo novo enfrenta o campeão em pares de partidas com os lados trocados. Só assume se vencer. |
+
+A rede tem duas saídas, uma para cada encaixe da busca:
+
+- **Policy** (“quais jogadas olhar primeiro”): aprende a prever as proporções de visita da busca. Como a busca enxerga mais longe que a rede, ela é uma professora melhor que a própria rede, e cada ciclo puxa a rede para cima.
+- **Value** (“qual a chance de vitória daqui”): aprende com quem ganhou a partida. Substitui a nota da heurística no passo 4.
+
+Para ler o tabuleiro, a rede o trata como um grafo: heróis, minions, casas e cartas viram nós, e alcance, vizinhança e time viram ligações. Ela só recebe o que aquele jogador poderia ver, igual à busca.
+
+*[Diagrama: Ciclo de treino: a campeã gera partidas por self-play, os exemplos vão para o buffer, a rede é treinada, enfrenta a campeã na arena e só vira campeã se vencer; senão é descartada e a campeã continua.]*
+
+*O ciclo completo. A primeira volta é diferente: no lugar da campeã, o bot heurístico gera as partidas (bootstrap). O fork tem todas as peças desse ciclo, mas nenhum código que gire a roda sozinho.*
+
+## O que o ludoroo já testou
+
+Antes de recomeçar do zero, ele treinou seis gerações no pipeline antigo. O que ficou registrado em `docs/LEARNED_MODEL_LINEAGE.md`:
+
+| Geração | O que mudou | Resultado |  |
+|---|---|---|---|
+| Gen 2 | Rede escolhe as jogadas, heurística avalia | Última campeã de arena | campeã |
+| Gen 3 | Novo formato de observação | Só ponto de partida, nunca foi à arena |  |
+| Gen 4 | Primeira filha treinada no formato novo | Perdeu de 0 a 16 para a Gen 2 | reprovada |
+| Gen 5 | Avaliação ao fim de cada turno completo, 64 partidas | Escolha de jogadas piorou antes da arena | reprovada |
+| Gen 6 | 256 partidas, foco em aprender o value | O value aprendeu algo (Brier 0,209 contra 0,25 de um chute neutro), mais nítido depois da rodada 6. A escolha de jogadas não melhorou e perdeu para a Gen 2. | reprovada |
+
+Dois números mostram o custo. Oito partidas com 32 simulações por decisão levaram cerca de 83 minutos. E partidas entre dois bots iguais chegaram a 84 rodadas e estouraram o limite de uma hora, sem vencedor.
+
+Depois disso ele jogou fora o pipeline e reescreveu tudo (“Gen1”) com contratos rígidos: sem vazamento de informação oculta, seeds de teste nunca usadas no treino, partidas incompletas descartadas. Essas regras valem a pena. O que faltava era o resto: não havia comando de linha nem loop automático, e nenhuma partida Gen1 tinha sido gerada. Em 29/11 geramos as primeiras, no formato compacto; o loop automático ainda falta.
+
+Os pesos das gerações antigas ficaram na máquina dele, e o código que lia esse formato foi removido. Recomeçamos do bootstrap.
+
+## Por que é lento, e como acelerar aqui
+
+O tempo vai quase todo para o motor de regras, que roda em Python: cada decisão do bot simula centenas de continuações, e cada uma copia o estado do jogo e avança as regras. A rede é pequena. Por isso a GPU sozinha não resolve: ela acelera a parte que hoje quase não pesa. Esta é a ordem que eu seguiria, da maior alavanca para a menor:
+
+### Medir uma partida antes de otimizar — feito em 28/11
+
+Profiler numa rodada LONG de ISMCTS × ISMCTS. A maior parte do tempo não ia para a busca em si, e sim para a heurística que joga as continuações: para avaliar um fast travel ela testava as 572 casas do mapa e refazia, em cada uma, a mesma checagem de zonas seguras. Em segundo lugar vinha a checagem de topologia (Nebkher), feita para toda casa mesmo sem nenhum efeito de topologia em jogo.
+
+Corrigidos os dois, a mesma rodada ficou 2,1–2,2× mais rápida e a partida sai idêntica, lance por lance, com a mesma seed.
+
+Uma rodada LONG com 8 simulações por decisão custa 27 s no 1v1, 3,6 min no 2v2 e 10,3 min no 3v3; com 32 simulações, 15 min no 2v2 e 38 min no 3v3. O custo cresce bem mais rápido que o número de heróis, porque cada simulação joga duas rodadas inteiras com todos eles.
+
+### Uma partida por núcleo — feito em 28/11
+
+O executor Gen1 jogava as partidas uma de cada vez, em 1 dos 16 núcleos. Agora joga várias ao mesmo tempo, uma por processo, e o resultado sai idêntico ao da versão em série. Um comando monta a rodada de treino sorteando heróis do pool em 2v2 e 3v3.
+
+O primeiro teste parou numa partida com Min: o bot respondia a escolha de caminho pelas minas com o número 0, o motor só aceitava o texto "0" e perguntava de novo, sem fim. Corrigido no motor. E uma partida que não termina agora é pulada e registrada, em vez de derrubar a rodada inteira.
+
+O teste também mostrou o próximo gargalo: depois de jogadas, as partidas são validadas e indexadas para o treino num processo só, e uma partida 2v2 curta levou uns 6 minutos nisso. Quase todo o tempo vai em checagens repetidas, por exemplo a que confere se cada número do tabuleiro é finito, feita em Python, valor por valor.
+
+A raiz é o formato: cada decisão gravada leva uma foto completa do tabuleiro em texto, cerca de 740 KB. Uma partida 2v2 curta vira 0,5 a 1,7 GB de texto (o arquivo compactado tem só 1 a 4 MB), e uma 3v3 LONG passa de 6 GB. Depois de jogada, a partida é relida e revalidada umas 6 vezes, sempre num núcleo só. A saída é converter cada decisão em tensores compactos no próprio processo que jogou a partida, em paralelo, e treinar direto deles. **Feito em 29/11:** 3,2 KB por decisão e nenhuma preparação depois.
+
+Cada partida ocupa cerca de 110 MB de RAM, então 16 em paralelo cabem com folga. O limite é núcleo, não memória.
+
+### Treinar no formato do grupo: 2v2 e 3v3, LONG, heróis de um pool
+
+Das 123 partidas registradas no Guardzin, 67 foram 3v3, 34 foram 2v2 e nenhuma 1v1. Cada partida de treino sorteia os heróis de um pool e alterna os lados. Pool inicial: os 11 mais escolhidos pelo grupo (Min, Wasp, Tigerclaw, Garrus, Brogan, Silverarrow, Swift, Xargatha, Gydion, Misa e Wuk), que somam metade das escolhas. Depois o pool cresce para os 22 que somam 80%.
+
+A rede aceita qualquer herói, mas só aprende bem quem já jogou com ela. Treinar sempre o mesmo confronto viciaria o bot nele. O modo fica `LONG`: o `QUICK` muda vidas e ondas, e serve só para testar se o pipeline roda.
+
+### Acelerar o motor onde o profiler apontar — feito em 28/11
+
+Um segundo profiler, agora no 2v2, achou de novo a viagem rápida no topo (29% do tempo): a escolha de destino conferia as permissões e as zonas seguras do herói para cada uma das 572 casas. Agora confere uma vez por escolha. As zonas continuam valendo como antes: com inimigo na zona de partida não há viagem rápida, e cada casa ainda precisa estar numa zona segura, vazia e alcançável. O mesmo valeu para o filtro de alcance e para as auras que bloqueiam ações.
+
+Também: as contas com casas do tabuleiro não revalidam mais um objeto a cada soma (2 a 4× mais rápidas), o clone do estado para a busca não copia mais as 572 casas (3,5 → 2,4 ms no 3v3), e a assinatura do estado, que serializa o jogo inteiro, não é mais recalculada quando nada mudou desde a última vez.
+
+A mesma rodada 2v2 com 8 simulações por decisão caiu de 187 s para 84 s, e a partida termina idêntica, conferida pela assinatura do estado final com a mesma seed. Beneficia o bot ao vivo e o treino ao mesmo tempo.
+
+### Pensar cada decisão em vários núcleos — feito em 28/11
+
+Até aqui, o bot ao vivo pensava numa linha só do Python, que usa um núcleo por vez. Agora cada decisão é pensada por vários processos ao mesmo tempo, cada um sorteando as próprias cartas escondidas do oponente e as próprias continuações. No fim, os votos de cada jogada são somados e ganha a mais visitada, a mesma regra de uma busca só.
+
+Liga com `GOA2_SEARCH_WORKERS` (desligado por padrão; o servidor de teste usa 14). Cada processo ocupa uns 150 MB. Com dois bots pensando ao mesmo tempo, na fase de planejamento, os dois dividem os núcleos.
+
+### Usar a GPU assim que o ganho dela for considerável — treino feito em 29/11
+
+**Feito em 29/11:** os passos (1) e (2) abaixo. Na placa, um lote de 64 decisões passou de 210 para 80 ms depois de tirar uma checagem que fazia a CPU esperar a GPU 1.296 vezes por camada; a mesma mudança deixou a CPU um pouco mais rápida (380 → 300 ms). O passo (3) fica para quando houver uma rede que ganhe da heurística.
+
+Antes, o tempo ia para jogar as partidas e preparar os dados, as duas coisas na CPU, então ligar a placa agora não encurtaria o ciclo. A ordem é: (1) dados gravados direto em tensores, que o treino lê em lotes grandes e manda para a placa sem reler texto; (2) treino na GPU, que hoje o código recusa e é uma mudança pequena, aproveitando para testar uma rede maior; (3) avaliação em lote dentro da busca, juntando numa chamada só os pedidos de todos os processos e partidas. Avaliar um tabuleiro por vez na placa seria lento pelo custo de ida e volta; centenas de uma vez cabem com folga nos 16 GB.
+
+Com a rede atual, pequena, o ganho do treino na GPU é modesto, porque mandar os dados custa quase o mesmo que a conta. O ganho real é poder treinar uma rede bem maior no mesmo tempo. Nenhum desses números foi medido aqui ainda, e o tamanho certo da rede sai da arena, não de suposição.
+
+É também o que mais barateia o 3v3: com uma rede que estima quem está ganhando, a simulação para de jogar duas rodadas inteiras com a heurística e passa a perguntar à rede. Antes disso, com uma partida por vez, a GPU fica esperando o Python.
+
+### Girar a roda sozinha
+
+Um comando que faz gerar, treinar, arena e promover em loop, retomável se cair. Desde 29/11 cada peça é um comando (gerar partidas, treinar na GPU, arena contra o bot de hoje); falta o loop que liga uma na outra.
+
+Sem isso, cada geração depende de alguém rodando passo a passo, que é onde o fork parou.
+
+### Melhorar o sinal de aprendizado, por etapas
+
+Hoje a única nota é a vitória no fim, e uma jogada no turno 2 leva o mesmo crédito que uma no turno 30. O motor já registra o que dá para medir durante a partida: moedas ganhas na rodada, heróis derrotados de cada lado (você, aliado, inimigo), minions derrotados de cada lado, onda empurrada e cartas que o oponente descartou.
+
+**Etapa 1, metas auxiliares:** a rede aprende a prever esses números como tarefa extra. O objetivo continua sendo vencer; a tarefa extra só ensina a rede a ler o tabuleiro. **Etapa 2, recompensa intermediária:** alguns desses números passam a valer pontos, com peso pequeno, e cada peso só fica se a versão com ele ganhar na arena da versão sem ele.
+
+O risco da etapa 2 é o bot correr atrás do número em vez da vitória: farmar minion por moeda, ou jogar recuado demais se morrer custar caro. Para cada herói não jogar sozinho, a recompensa conta por time, não por herói. Tudo isso é hipótese até medir.
+
+## Onde o código está aqui
+
+- Remote `ludoroo` no nosso `goa2-backend`, só leitura.
+- Worktree `goa2-backend.wt/ludoroo-ai`, branch `ludoroo-ai`, com o `main` dele.
+- Bots: `src/automata/agents/`. Busca: `src/automata/search/ismcts/`. Rede: `src/automata/models/shared_encoder/gen1_model.py`. Treino: `src/automata/training/native_*.py`; o formato compacto em `native_npz.py`.
+- Comandos: `python -m automata.scripts.gen1_selfplay_npz` (gerar partidas), `train_gen1_npz` (treinar na GPU), `gen1_arena --mode full|value|hybrid` (modelo contra o bot de hoje). Partidas e modelos em `runs/gen1/` (fora do git).
+- Esta documentação: `docs/ia/bot-goa2-por-dentro.md`.
+- O fork está 46 commits à frente e 19 atrás do upstream (PedroVIOliv). Trazer para o nosso backend é uma PR grande, para depois de ver o bot jogar.
+

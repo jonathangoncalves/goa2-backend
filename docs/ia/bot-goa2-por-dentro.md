@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v23 · 30/11** — Curva de aprendizado: com metade das partidas a rede acerta 63,5%, com todas 67,6%, mas o erro da probabilidade não melhorou e as jogadas ficaram iguais. Mais partidas ajudam pouco na avaliação e nada nas jogadas; o próximo ganho deve vir de mais simulações por lance.
 - **v22 · 30/11** — Rede com 982 partidas (g0+g1+g2): acerta quem ganha em 67,6% de 140 partidas fora do treino. A rede com metade das partidas teve que recomeçar, porque estava sendo medida em outras partidas; agora todo treino grava a lista das que usou. Noite automática: confronto híbrido 3v3 com 10 s por lance contra o bot de hoje.
 - **v21 · 30/11** — Corrigido: o Mac já roda no Python 3.14 (~54 partidas por hora, contra ~49 no 3.11); a página dava a entender que ainda era 3.11.
 - **v20 · 30/11** — Decidido: um modelo só para todos os heróis; herói que ficar fraco ganha mais partidas de treino, não modelo próprio. Nova geração g3 com 18 heróis: os 11 de antes mais os de 1 e 2 estrelas (Arien, Dodger, Sabina, Bain, Rowenna, Ursafar, Whisper). A Cordelia ficou de fora por ser heroína de playtest, que o formato de treino não cobre.
@@ -134,7 +135,9 @@ A mesma rede maior (camadas 64/128), 4.000 passos na GPU, medida nas mesmas 140 
 | Partidas no treino | Acerta quem ganha | Erro (0,693 = chute) | Jogadas (1,008 = chute) |
 |---|---|---|---|
 | 982 (g0+g1+g2) | 67,6% | 0,599 | 0,992 |
-| 491 (metade das mesmas) | em andamento | | |
+| 491 (metade das mesmas) | 63,5% | 0,594 | 0,994 |
+
+**Leitura:** dobrar as partidas subiu o acerto em 4 pontos (63,5% → 67,6%), mas o erro da probabilidade ficou igual (0,594 × 0,599) e as jogadas não mudaram nada (0,994 × 0,992). Para a avaliação de quem ganha, o sinal é misto: mais partidas ajudam um pouco. Para as jogadas, não ajudam: a professora (32 simulações) é indecisa, então a melhora tem que vir de metas melhores, com mais simulações por lance, e não de mais partidas iguais.
 
 Tropeço no caminho: a primeira tentativa da metade pegou partidas que chegaram depois e acabou medida num conjunto diferente. Refeita sobre a lista exata da rede de 982 (`runs/gen1/curve-split.json`). Desde então todo treino grava em `split.json` as partidas que usou e as que separou, e `--split` repete essa divisão.
 

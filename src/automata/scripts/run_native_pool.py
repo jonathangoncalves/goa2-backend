@@ -46,6 +46,11 @@ VALIDATION_SEEDS = (1_000_000, 1_010_000)
 
 
 def _source_identity() -> tuple[str, str]:
+    # A copy without .git (another machine helping with self-play) names its
+    # source explicitly.
+    if revision := os.environ.get("GOA2_SOURCE_REVISION"):
+        return revision, os.environ.get("GOA2_DIRTY_TREE_HASH", "copied")
+
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 

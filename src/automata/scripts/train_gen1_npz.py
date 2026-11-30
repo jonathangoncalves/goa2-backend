@@ -128,6 +128,15 @@ def main() -> None:
     parser.add_argument("--eval-chunks", type=int, default=400)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument(
+        "--holdout-every", type=int, default=0, help="also hold out every Nth training game"
+    )
+    parser.add_argument(
+        "--train-every",
+        type=int,
+        default=1,
+        help="train on every Kth game (2 = half), for learning curves",
+    )
     args = parser.parse_args()
     if args.out.exists():
         raise SystemExit(f"{args.out} already exists")
@@ -166,10 +175,12 @@ def main() -> None:
 
     train = [game for root in args.data for game in iter_games(root / "train")]
     held_out = [game for root in args.data for game in iter_games(root / "validation")]
-    if not held_out:
+    if not held_out or args.holdout_every:
         # Validation seeds are played last; before they exist, hold out every
         # tenth training game so "did it learn" is still measured on unseen games.
-        held_out, train = train[::10], [game for i, game in enumerate(train) if i % 10]
+        n = args.holdout_every or 10
+        held_out, train = held_out + train[::n], [game for i, game in enumerate(train) if i % n]
+    train = train[:: args.train_every]
     winners = {game.directory: str(game.meta["winner"]) for game in (*train, *held_out)}
     train_chunks = _chunks(train)
     rng = random.Random(args.seed)

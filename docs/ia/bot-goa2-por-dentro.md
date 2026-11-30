@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v18 · 30/11** — A branch passa a ser publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`), e o `main` do fork foi igualado ao upstream. De dia, 13 dos 16 núcleos ficam para o bot. Curva de aprendizado (metade × todas as 982 partidas, conferida em 140) rodando na GPU.
 - **v17 · 30/11** — A documentação passa a viver no git (`docs/ia/`); a página no claude.ai fica opcional. Quinta partida (Wasp): o vermelho ganhou por push com 3 vidas contra 6, e os bots dos dois times iam sempre no herói. Decisão: herói e lacaio valem o mesmo na escolha de alvo, e o push fica para a rede aprender. Caso da Misa (R5T3): a conta estava certa e o lance era apertado, então nada de regra nova. Arena híbrida pronta. Ritmo real no Python 3.14: ~98 partidas por hora nas duas máquinas.
 - **v16 · 30/11** — Primeira volta do aprendizado: 522 partidas (g0 e g1), a rede acerta quem ganha em ~64%, mas perdeu do bot de hoje (1 de 60 guiando tudo; 8 de 30 só avaliando). O Mac entrou na geração de partidas. Python 3.14: ~1,5× mais rápido, mesma partida, já migrado. O cabo de rede estava a 10 Mbit/s.
 - **v15 · 29/11** — Terceira e quarta partidas: corrigidos o "repetir?" da Cleave sem alvo, a Wasp parada na base e o Swift que não renascia; a viagem rápida virou dica fraca do bot ao vivo. Fim dos ajustes à mão. A rede pequena perdeu feio avaliando logo após a jogada (11 de 60). O treino Gen1 agora grava tensores compactos e treina na GPU; a primeira geração (g0) está rodando. Bateria de testes: de 42 para 3,7 minutos.
@@ -118,7 +119,7 @@ A mesma partida, com a mesma seed, em cada versão do Python; o estado final sai
 
 Cerca de 1,5× vindo do Python, mais do que testes de laço puro sugeriam, porque o motor cria e copia muitos objetos. Migrado para o 3.14 aqui e no Mac; a bateria completa passa (5.577 testes, agora em 6 minutos). O backend principal segue no 3.11. O PyPy não serve: o PyTorch não roda nele e o Pydantic fica mais lento.
 
-**Duas máquinas:** o MacBook Pro (M3 Pro, 11 núcleos) gera partidas o dia todo, cerca de 49 por hora no 3.11, e elas vêm para cá a cada 10 minutos. Este PC fica com pelo menos 30% livre das 8h30 às 19h30 e usa tudo à noite; o treino roda na GPU daqui. Descoberto no caminho: o cabo de rede deste PC estava negociando 10 Mbit/s; reencaixado, voltou a 1000.
+**Duas máquinas:** o MacBook Pro (M3 Pro, 11 núcleos) gera partidas o dia todo, cerca de 49 por hora no 3.11, e elas vêm para cá a cada 10 minutos. Das 8h30 às 19h30 este PC cede 13 dos 16 núcleos ao bot e deixa 3 livres (até a tarde de 30/11 eram 11), e usa tudo à noite; o treino roda na GPU daqui. Descoberto no caminho: o cabo de rede deste PC estava negociando 10 Mbit/s; reencaixado, voltou a 1000.
 
 Testes: a bateria rápida roda em 3,7 minutos em 14 processos e deixa de fora só os dois arquivos que treinam redes de verdade (11 minutos ou mais cada), que rodam quando o código do Gen1 muda. O teste que falhava às vezes comparava números de arquivo que o sistema reaproveita; corrigido.
 
@@ -323,5 +324,5 @@ O risco da etapa 2 é o bot correr atrás do número em vez da vitória: farmar 
 - Bots: `src/automata/agents/`. Busca: `src/automata/search/ismcts/`. Rede: `src/automata/models/shared_encoder/gen1_model.py`. Treino: `src/automata/training/native_*.py`; o formato compacto em `native_npz.py`.
 - Comandos: `python -m automata.scripts.gen1_selfplay_npz` (gerar partidas), `train_gen1_npz` (treinar na GPU), `gen1_arena --mode full|value|hybrid` (modelo contra o bot de hoje). Partidas e modelos em `runs/gen1/` (fora do git).
 - Esta documentação: `docs/ia/bot-goa2-por-dentro.md`.
-- O fork está 46 commits à frente e 19 atrás do upstream (PedroVIOliv). Trazer para o nosso backend é uma PR grande, para depois de ver o bot jogar.
+- A branch `ludoroo-ai` fica publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`) desde 30/11, com o `main` do fork igualado ao upstream (PedroVIOliv). Ela contém todo o upstream e mais 93 commits (do ludoroo e nossos). Trazer para o upstream é uma PR grande, para depois de a rede ganhar do bot de hoje.
 

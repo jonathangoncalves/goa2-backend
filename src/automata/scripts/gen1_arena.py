@@ -87,7 +87,7 @@ def _runtime(model: str, digest: str, heroes: list[str]) -> Any:
 
 
 def play(job: tuple[Any, ...]) -> dict[str, Any]:
-    seed, model_is_red, model, digest, pool, size, iterations, seconds, max_rounds = job
+    seed, model_is_red, model, digest, pool, size, iterations, seconds, max_rounds, mode = job
     import torch
 
     torch.set_num_threads(1)
@@ -111,7 +111,18 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
     runtime = _runtime(model, digest, heroes)
     agents = {}
     for index, hero in enumerate(h for team in state.teams.values() for h in team.heroes):
-        if hero.team == model_team:
+        if hero.team == model_team and mode == "value":
+            # Today's search, with only the position judgement swapped for the net.
+            from automata.search.learned import LearnedStableValueEvaluator
+
+            agents[str(hero.id)] = _agent(
+                seed * 10 + index,
+                iterations,
+                LearnedStableValueEvaluator(runtime),
+                seconds=seconds,
+                leaf_mode="STABLE_TRANSITION",
+            )
+        elif hero.team == model_team:
             agents[str(hero.id)] = _gen1_agent(
                 seed * 10 + index, runtime, iterations=iterations, seconds=seconds
             )
@@ -156,6 +167,12 @@ def main() -> None:
     parser.add_argument("--pool", default=DEFAULT_POOL)
     parser.add_argument("--max-rounds", type=int, default=40)
     parser.add_argument("--first-seed", type=int, default=6_000_000)
+    parser.add_argument(
+        "--mode",
+        choices=("full", "value"),
+        default="full",
+        help="full: the net guides the whole search; value: today's search, net only judges positions",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -171,6 +188,7 @@ def main() -> None:
             args.iterations,
             args.seconds,
             args.max_rounds,
+            args.mode,
         )
         for pair in range(args.pairs)
         for model_is_red in (True, False)

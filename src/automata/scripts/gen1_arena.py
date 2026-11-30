@@ -7,6 +7,10 @@ prior, continuation and stable value and plays its most robust move; today's
 bot is the classic search with live hints and the evidence rule. 3v3 is the
 format that decides (the group's default).
 
+Modes: ``full`` (above); ``value`` (today's search, the net values each stable
+transition instead of material); ``hybrid`` (today's search and 2-round
+heuristic rollout, the net values where the rollout stops, see HybridLeaf).
+
   PYTHONPATH=src python -m automata.scripts.gen1_arena \\
       --model runs/gen1/g0-model --digest <model digest> --pairs 30 --workers 12
 """
@@ -23,6 +27,56 @@ from pathlib import Path
 from typing import Any
 
 from automata.scripts.compact_value_arena import DEFAULT_POOL, _agent, _FallBack, _wilson
+
+
+class HybridLeaf:
+    """Leaf for today's BOUNDED search: wherever the 2-round heuristic rollout
+    stops, the same heuristic plays on to the next stable boundary (usually
+    just the rest of planning) and the Gen1 net values that position. The net
+    was trained only on stable boundaries, so it never sees a mid-step state."""
+
+    recipe_id = "bounded-then-stable-learned-value-v1"
+
+    def __init__(self, runtime: Any, policy: Any) -> None:
+        from automata.search.continuation import AgentContinuationPolicy
+        from automata.search.learned import LearnedStableValueEvaluator
+
+        self._value = LearnedStableValueEvaluator(runtime)
+        self._policy = policy
+        self._continuation = AgentContinuationPolicy(policy)
+
+    def evaluate(self, context: Any, state: Any) -> Any:
+        from dataclasses import replace
+
+        from automata.runtime.clone import clone_state
+        from automata.runtime.value_boundary import detect_stable_value_boundary
+        from automata.search.contracts import LeafEvaluation, StableValueContext
+
+        # ponytail: borrows the engine's private simulator; promote a public
+        # "advance to stable boundary" helper if this mode graduates.
+        from automata.search.ismcts.engine import _Simulator, legal_keys, terminal_reward
+
+        boundary = detect_stable_value_boundary(state)
+        if boundary is None:
+            state = clone_state(state)  # the leaf state stays as the search left it
+            decision = context.decision
+            if decision.hero is not None:
+                decision = replace(decision, hero=state.get_hero(decision.hero.id))
+            context = context.for_decision(decision, owner_id=context.current_owner_id)
+            legal = tuple(legal_keys(decision))
+            key = self._continuation.choose(context, state, decision, legal) if legal else None
+            sim = _Simulator(
+                state, context.perspective_team, self._policy, owned_hero_ids=frozenset()
+            )
+            reached, boundary = sim.apply_stable_transition_root(
+                decision, key, continuation_policy=self._continuation, context=context
+            )
+            if reached.is_terminal:
+                won = terminal_reward(reached.winner, context.perspective_team, state=state)
+                return LeafEvaluation(value=2.0 * won - 1.0)
+        return self._value.evaluate_stable_value(
+            StableValueContext(context.root_viewer_id, context.perspective_team, boundary), state
+        )
 
 
 def _gen1_agent(seed: int, runtime: Any, *, iterations: int, seconds: float | None) -> Any:
@@ -122,6 +176,13 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
                 seconds=seconds,
                 leaf_mode="STABLE_TRANSITION",
             )
+        elif hero.team == model_team and mode == "hybrid":
+            from automata.agents.heuristic_agent import HeuristicAgent
+
+            leaf_policy = HeuristicAgent(seed=seed * 10 + index, live_hints=True)
+            agents[str(hero.id)] = _agent(
+                seed * 10 + index, iterations, HybridLeaf(runtime, leaf_policy), seconds=seconds
+            )
         elif hero.team == model_team:
             agents[str(hero.id)] = _gen1_agent(
                 seed * 10 + index, runtime, iterations=iterations, seconds=seconds
@@ -169,9 +230,10 @@ def main() -> None:
     parser.add_argument("--first-seed", type=int, default=6_000_000)
     parser.add_argument(
         "--mode",
-        choices=("full", "value"),
+        choices=("full", "value", "hybrid"),
         default="full",
-        help="full: the net guides the whole search; value: today's search, net only judges positions",
+        help="full: the net guides the whole search; value: today's search, net only judges"
+        " positions; hybrid: today's search and rollout, net judges where the rollout stops",
     )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()

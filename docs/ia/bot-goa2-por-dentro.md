@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v20 · 30/11** — Decidido: um modelo só para todos os heróis; herói que ficar fraco ganha mais partidas de treino, não modelo próprio. Nova geração g3 com 18 heróis: os 11 de antes mais os de 1 e 2 estrelas (Arien, Dodger, Sabina, Bain, Rowenna, Ursafar, Whisper). A Cordelia ficou de fora por ser heroína de playtest, que o formato de treino não cobre.
 - **v19 · 30/11** — Página de acompanhamento na rede de casa (porta 8030 deste PC): partidas por geração e por hora, o que está rodando, carga, redes treinadas, confrontos e alertas quando algo para.
 - **v18 · 30/11** — A branch passa a ser publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`), e o `main` do fork foi igualado ao upstream. De dia, 13 dos 16 núcleos ficam para o bot. Curva de aprendizado (metade × todas as 982 partidas, conferida em 140) rodando na GPU.
 - **v17 · 30/11** — A documentação passa a viver no git (`docs/ia/`); a página no claude.ai fica opcional. Quinta partida (Wasp): o vermelho ganhou por push com 3 vidas contra 6, e os bots dos dois times iam sempre no herói. Decisão: herói e lacaio valem o mesmo na escolha de alvo, e o push fica para a rede aprender. Caso da Misa (R5T3): a conta estava certa e o lance era apertado, então nada de regra nova. Arena híbrida pronta. Ritmo real no Python 3.14: ~98 partidas por hora nas duas máquinas.
@@ -277,6 +278,8 @@ Cada partida ocupa cerca de 110 MB de RAM, então 16 em paralelo cabem com folga
 ### Treinar no formato do grupo: 2v2 e 3v3, LONG, heróis de um pool
 
 Das 123 partidas registradas no Guardzin, 67 foram 3v3, 34 foram 2v2 e nenhuma 1v1. Cada partida de treino sorteia os heróis de um pool e alterna os lados. Pool inicial: os 11 mais escolhidos pelo grupo (Min, Wasp, Tigerclaw, Garrus, Brogan, Silverarrow, Swift, Xargatha, Gydion, Misa e Wuk), que somam metade das escolhas. Depois o pool cresce para os 22 que somam 80%.
+
+**30/11, g3:** o pool passou a 18 heróis: os 11 mais escolhidos mais todos os de 1 e 2 estrelas de dificuldade (Arien, Dodger, Sabina, Bain, Rowenna, Ursafar, Whisper). Swift, Gydion e Wuk (3 e 4 estrelas) continuam porque o grupo joga muito com eles. A Cordelia é de playtest e fica fora do escopo do Gen1. Decidido: um modelo só, que aprende o que é comum a todos (lane, lacaios, defesa, posição) com todas as partidas; herói com mecânica própria que ficar fraco ganha mais partidas no treino, não um modelo separado.
 
 A rede aceita qualquer herói, mas só aprende bem quem já jogou com ela. Treinar sempre o mesmo confronto viciaria o bot nele. O modo fica `LONG`: o `QUICK` muda vidas e ondas, e serve só para testar se o pipeline roda.
 

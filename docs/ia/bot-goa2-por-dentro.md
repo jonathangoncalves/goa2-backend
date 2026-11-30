@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v19 · 30/11** — Página de acompanhamento na rede de casa (porta 8030 deste PC): partidas por geração e por hora, o que está rodando, carga, redes treinadas, confrontos e alertas quando algo para.
 - **v18 · 30/11** — A branch passa a ser publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`), e o `main` do fork foi igualado ao upstream. De dia, 13 dos 16 núcleos ficam para o bot. Curva de aprendizado (metade × todas as 982 partidas, conferida em 140) rodando na GPU.
 - **v17 · 30/11** — A documentação passa a viver no git (`docs/ia/`); a página no claude.ai fica opcional. Quinta partida (Wasp): o vermelho ganhou por push com 3 vidas contra 6, e os bots dos dois times iam sempre no herói. Decisão: herói e lacaio valem o mesmo na escolha de alvo, e o push fica para a rede aprender. Caso da Misa (R5T3): a conta estava certa e o lance era apertado, então nada de regra nova. Arena híbrida pronta. Ritmo real no Python 3.14: ~98 partidas por hora nas duas máquinas.
 - **v16 · 30/11** — Primeira volta do aprendizado: 522 partidas (g0 e g1), a rede acerta quem ganha em ~64%, mas perdeu do bot de hoje (1 de 60 guiando tudo; 8 de 30 só avaliando). O Mac entrou na geração de partidas. Python 3.14: ~1,5× mais rápido, mesma partida, já migrado. O cabo de rede estava a 10 Mbit/s.
@@ -324,5 +325,6 @@ O risco da etapa 2 é o bot correr atrás do número em vez da vitória: farmar 
 - Bots: `src/automata/agents/`. Busca: `src/automata/search/ismcts/`. Rede: `src/automata/models/shared_encoder/gen1_model.py`. Treino: `src/automata/training/native_*.py`; o formato compacto em `native_npz.py`.
 - Comandos: `python -m automata.scripts.gen1_selfplay_npz` (gerar partidas), `train_gen1_npz` (treinar na GPU), `gen1_arena --mode full|value|hybrid` (modelo contra o bot de hoje). Partidas e modelos em `runs/gen1/` (fora do git).
 - Esta documentação: `docs/ia/bot-goa2-por-dentro.md`.
+- Acompanhamento ao vivo: `runs/scripts/status_page.py` (fora do git, como o resto de `runs/`), servindo na porta 8030; só lê `runs/gen1`, recarrega a cada minuto e mostra alertas (geração parada, Mac sem copiar, nenhuma partida nova em 30 min, erro nos logs, pouco disco).
 - A branch `ludoroo-ai` fica publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`) desde 30/11, com o `main` do fork igualado ao upstream (PedroVIOliv). Ela contém todo o upstream e mais 93 commits (do ludoroo e nossos). Trazer para o upstream é uma PR grande, para depois de a rede ganhar do bot de hoje.
 

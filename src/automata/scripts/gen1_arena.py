@@ -18,6 +18,7 @@ heuristic rollout, the net values where the rollout stops, see HybridLeaf).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import time
@@ -140,6 +141,36 @@ def _runtime(model: str, digest: str, heroes: list[str]) -> Any:
     )
 
 
+class _ReplayObserver:
+    """Writes the game in the server's replay format, so the game's replay
+    viewer (``/replay/<id>``) can show it. Inputs are not marked automatic:
+    the harness, unlike the live server, does not freeze rollback first."""
+
+    def __init__(self, game_id: str, setup: dict[str, Any]) -> None:
+        from goa2.server.replay import create_replay_recorder
+
+        self.recorder = create_replay_recorder(game_id)
+        self.recorder.record_setup(**setup)
+
+    def record_decision(self, state: Any, decision: Any) -> None:
+        from automata.runtime.driver import DecisionKind
+
+        rec, hero, r, t = self.recorder, str(decision.hero_id), state.round, state.turn
+        if decision.kind is DecisionKind.PLANNING:
+            plan = decision.planning
+            if plan.card is not None:
+                rec.record_commit(hero, plan.card.id, r, t)
+            elif plan.kind.value == "FINISH":
+                rec.record_finish_planning(hero, r, t)
+            else:
+                rec.record_pass(hero, r, t)
+        else:
+            rec.record_input(hero, decision.selection, r, t)
+
+    def record_outcome(self, **_: Any) -> None:
+        pass
+
+
 def play(job: tuple[Any, ...]) -> dict[str, Any]:
     seed, model_is_red, model, digest, pool, size, iterations, seconds, max_rounds, mode = job
     import torch
@@ -191,13 +222,34 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
             agents[str(hero.id)] = _agent(
                 seed * 10 + index, iterations, HeuristicLeafEvaluator(), seconds=seconds
             )
+    replay_id = hashlib.sha1(
+        f"arena:{digest}:{mode}:{seconds}:{seed}:{model_is_red}".encode()
+    ).hexdigest()[:12]
+    names = {
+        str(hero.id): "Rede" if hero.team == model_team else "Bot de hoje"
+        for team in state.teams.values()
+        for hero in team.heroes
+    }
+    observer = _ReplayObserver(
+        replay_id,
+        {
+            "map_name": Path(DEFAULT_MAP).stem,
+            "red_heroes": heroes[:size],
+            "blue_heroes": heroes[size:],
+            "game_type": "LONG",
+            "cheats": False,
+            "seed": seed,
+            "player_names": names,
+        },
+    )
     started = time.time()
     try:
-        result = continue_game(state, agents, max_rounds=max_rounds)
+        result = continue_game(state, agents, max_rounds=max_rounds, decision_observer=observer)
     except Exception as exc:
         return {
             "seed": seed,
             "model_is_red": model_is_red,
+            "replay": replay_id,
             "error": f"{type(exc).__name__}: {exc}"[:300],
         }
     fallbacks = {"model": 0, "today": 0}
@@ -213,6 +265,7 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
         "model_won": None if result.winner_side is None else result.winner_side == model_team.value,
         "rounds": result.rounds,
         "minutes": round((time.time() - started) / 60, 1),
+        "replay": replay_id,
     }
 
 

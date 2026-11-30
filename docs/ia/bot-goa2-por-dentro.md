@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v24 · 30/11** — Toda partida de confronto agora vira replay, que dá para assistir lance a lance no visualizador do jogo (`/replay/<id>`). A página de acompanhamento tem um link "ver" em cada partida. O confronto da noite recomeçou às 20h11 já gravando.
 - **v23 · 30/11** — Curva de aprendizado: com metade das partidas a rede acerta 63,5%, com todas 67,6%, mas o erro da probabilidade não melhorou e as jogadas ficaram iguais. Mais partidas ajudam pouco na avaliação e nada nas jogadas; o próximo ganho deve vir de mais simulações por lance.
 - **v22 · 30/11** — Rede com 982 partidas (g0+g1+g2): acerta quem ganha em 67,6% de 140 partidas fora do treino. A rede com metade das partidas teve que recomeçar, porque estava sendo medida em outras partidas; agora todo treino grava a lista das que usou. Noite automática: confronto híbrido 3v3 com 10 s por lance contra o bot de hoje.
 - **v21 · 30/11** — Corrigido: o Mac já roda no Python 3.14 (~54 partidas por hora, contra ~49 no 3.11); a página dava a entender que ainda era 3.11.
@@ -346,6 +347,7 @@ O risco da etapa 2 é o bot correr atrás do número em vez da vitória: farmar 
 - Bots: `src/automata/agents/`. Busca: `src/automata/search/ismcts/`. Rede: `src/automata/models/shared_encoder/gen1_model.py`. Treino: `src/automata/training/native_*.py`; o formato compacto em `native_npz.py`.
 - Comandos: `python -m automata.scripts.gen1_selfplay_npz` (gerar partidas), `train_gen1_npz` (treinar na GPU), `gen1_arena --mode full|value|hybrid` (modelo contra o bot de hoje). Partidas e modelos em `runs/gen1/` (fora do git).
 - Esta documentação: `docs/ia/bot-goa2-por-dentro.md`.
+- Replays: `gen1_arena` grava cada partida em `data/replays/<id>.jsonl`, no formato do servidor, e o resultado guarda o `replay` de cada uma. O servidor de teste sobe com `GOA2_REPLAY_API=1` para o visualizador do jogo abrir esses arquivos.
 - Acompanhamento ao vivo: `runs/scripts/status_page.py` (fora do git, como o resto de `runs/`), servindo na porta 8030; só lê `runs/gen1`, recarrega a cada minuto e mostra alertas (geração parada, Mac sem copiar, nenhuma partida nova em 30 min, erro nos logs, pouco disco).
 - A branch `ludoroo-ai` fica publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`) desde 30/11, com o `main` do fork igualado ao upstream (PedroVIOliv). Ela contém todo o upstream e mais 93 commits (do ludoroo e nossos). Trazer para o upstream é uma PR grande, para depois de a rede ganhar do bot de hoje.
 

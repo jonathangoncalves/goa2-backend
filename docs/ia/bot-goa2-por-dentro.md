@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v21 · 30/11** — Corrigido: o Mac já roda no Python 3.14 (~54 partidas por hora, contra ~49 no 3.11); a página dava a entender que ainda era 3.11.
 - **v20 · 30/11** — Decidido: um modelo só para todos os heróis; herói que ficar fraco ganha mais partidas de treino, não modelo próprio. Nova geração g3 com 18 heróis: os 11 de antes mais os de 1 e 2 estrelas (Arien, Dodger, Sabina, Bain, Rowenna, Ursafar, Whisper). A Cordelia ficou de fora por ser heroína de playtest, que o formato de treino não cobre.
 - **v19 · 30/11** — Página de acompanhamento na rede de casa (porta 8030 deste PC): partidas por geração e por hora, o que está rodando, carga, redes treinadas, confrontos e alertas quando algo para.
 - **v18 · 30/11** — A branch passa a ser publicada no nosso fork (`jonathangoncalves/goa2-backend`, branch `ludoroo-ai`), e o `main` do fork foi igualado ao upstream. De dia, 13 dos 16 núcleos ficam para o bot. Curva de aprendizado (metade × todas as 982 partidas, conferida em 140) rodando na GPU.
@@ -121,7 +122,7 @@ A mesma partida, com a mesma seed, em cada versão do Python; o estado final sai
 
 Cerca de 1,5× vindo do Python, mais do que testes de laço puro sugeriam, porque o motor cria e copia muitos objetos. Migrado para o 3.14 aqui e no Mac; a bateria completa passa (5.577 testes, agora em 6 minutos). O backend principal segue no 3.11. O PyPy não serve: o PyTorch não roda nele e o Pydantic fica mais lento.
 
-**Duas máquinas:** o MacBook Pro (M3 Pro, 11 núcleos) gera partidas o dia todo, cerca de 49 por hora no 3.11, e elas vêm para cá a cada 10 minutos. Das 8h30 às 19h30 este PC cede 13 dos 16 núcleos ao bot e deixa 3 livres (até a tarde de 30/11 eram 11), e usa tudo à noite; o treino roda na GPU daqui. Descoberto no caminho: o cabo de rede deste PC estava negociando 10 Mbit/s; reencaixado, voltou a 1000.
+**Duas máquinas:** o MacBook Pro (M3 Pro, 11 núcleos) gera partidas o dia todo, já no Python 3.14 como este PC, e elas vêm para cá a cada 10 minutos. Ritmo medido das 11h00 às 15h15 de 30/11, no 3.14: Mac ~54 por hora com 10 núcleos (no 3.11 eram ~49), este PC ~45 por hora com 11 núcleos de dia. Das 8h30 às 19h30 este PC cede 13 dos 16 núcleos ao bot e deixa 3 livres (até a tarde de 30/11 eram 11), e usa tudo à noite; o treino roda na GPU daqui. Descoberto no caminho: o cabo de rede deste PC estava negociando 10 Mbit/s; reencaixado, voltou a 1000.
 
 Testes: a bateria rápida roda em 3,7 minutos em 14 processos e deixa de fora só os dois arquivos que treinam redes de verdade (11 minutos ou mais cada), que rodam quando o código do Gen1 muda. O teste que falhava às vezes comparava números de arquivo que o sistema reaproveita; corrigido.
 

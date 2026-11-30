@@ -697,3 +697,24 @@ def test_live_hints_prefer_fast_travel_unless_walking_reaches_enemies_or_does_mo
     # No fast travel offered: nothing to prefer.
     only_walk = SimpleNamespace(options=[SimpleNamespace(id="MOVEMENT")])
     assert not prefers_fast_travel(only_walk, plain, [here], [])
+
+
+def test_an_enemy_hero_and_an_enemy_minion_are_equal_targets() -> None:
+    """Which kill matters more is left to the search and to training."""
+    state, xargatha = _new_game()
+    zone = state.board.zones[next(iter(state.battle_zones.values()))]
+    free = next(
+        h
+        for h in zone.hexes
+        if not state.board.get_tile(h).is_obstacle and not state.board.get_tile(h).is_occupied
+    )
+    state.move_unit(UnitID("hero_arien"), free)
+    minion = next(
+        m for m in state.teams[TeamColor.BLUE].minions if state.get_position(str(m.id)) in zone.hexes
+    )
+    agent = HeuristicAgent()
+
+    hero_score = agent._unit_id_score(state, "hero_arien", xargatha.team)
+    minion_score = agent._unit_id_score(state, str(minion.id), xargatha.team)
+
+    assert hero_score == minion_score

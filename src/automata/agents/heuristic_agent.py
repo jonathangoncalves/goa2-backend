@@ -38,7 +38,7 @@ from goa2.engine.rules import (
     get_safe_zones_for_fast_travel,
     validate_target,
 )
-from goa2.engine.stats import calculate_minion_defense_modifier, compute_card_stats
+from goa2.engine.stats import compute_card_stats
 from goa2.engine.topology import get_topology_service
 
 from .contracts import PlanningDecision
@@ -637,7 +637,11 @@ class HeuristicAgent:
         if not opts:
             return "SKIP" if request.can_skip else None
 
-        best = max(opts, key=lambda o: self.score_option(state, request, o))
+        if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN"):
+            # Equal targets (a hero and a minion score the same) break at random, not by list order.
+            best = max(opts, key=lambda o: (self.score_option(state, request, o), self._rng.random()))
+        else:
+            best = max(opts, key=lambda o: self.score_option(state, request, o))
         return selection_value(best)
 
     def score_option(self, state: GameState, request: InputRequest, option: Any) -> float:
@@ -870,22 +874,16 @@ class HeuristicAgent:
         enemy = ut != team
         if not enemy:
             return -5.0
-        unit = state.get_unit(UnitID(uid))
-        hero_target = unit is not None and is_hero_unit(unit)
-        base = 10.0 if hero_target else 5.0
+        # A hero and a minion are worth the same here: which one matters more
+        # (a kill, or the minion count that decides the push) is left to the
+        # search and to training, not written into the rule of thumb.
         positions = state.get_positions(uid)
         in_battle = any(
             loc in state.board.zones[z].hexes
             for loc in positions
             for z in state.battle_zones.values()
         )
-        score = base + (2.0 if in_battle else 0.0)
-        if hero_target:
-            owner_id = state.hero_owner_id(uid)
-            if owner_id in state.unresolved_hero_ids:
-                score += 2.0
-            score -= float(calculate_minion_defense_modifier(state, UnitID(uid)))
-        return score
+        return 10.0 + (2.0 if in_battle else 0.0)
 
     def _hex_score(self, state: GameState, option: Any, team: TeamColor) -> float:
         hexd = option.metadata.get("hex")

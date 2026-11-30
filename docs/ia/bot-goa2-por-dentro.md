@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v22 · 30/11** — Rede com 982 partidas (g0+g1+g2): acerta quem ganha em 67,6% de 140 partidas fora do treino. A rede com metade das partidas teve que recomeçar, porque estava sendo medida em outras partidas; agora todo treino grava a lista das que usou. Noite automática: confronto híbrido 3v3 com 10 s por lance contra o bot de hoje.
 - **v21 · 30/11** — Corrigido: o Mac já roda no Python 3.14 (~54 partidas por hora, contra ~49 no 3.11); a página dava a entender que ainda era 3.11.
 - **v20 · 30/11** — Decidido: um modelo só para todos os heróis; herói que ficar fraco ganha mais partidas de treino, não modelo próprio. Nova geração g3 com 18 heróis: os 11 de antes mais os de 1 e 2 estrelas (Arien, Dodger, Sabina, Bain, Rowenna, Ursafar, Whisper). A Cordelia ficou de fora por ser heroína de playtest, que o formato de treino não cobre.
 - **v19 · 30/11** — Página de acompanhamento na rede de casa (porta 8030 deste PC): partidas por geração e por hora, o que está rodando, carga, redes treinadas, confrontos e alertas quando algo para.
@@ -125,6 +126,19 @@ Cerca de 1,5× vindo do Python, mais do que testes de laço puro sugeriam, porqu
 **Duas máquinas:** o MacBook Pro (M3 Pro, 11 núcleos) gera partidas o dia todo, já no Python 3.14 como este PC, e elas vêm para cá a cada 10 minutos. Ritmo medido das 11h00 às 15h15 de 30/11, no 3.14: Mac ~54 por hora com 10 núcleos (no 3.11 eram ~49), este PC ~45 por hora com 11 núcleos de dia. Das 8h30 às 19h30 este PC cede 13 dos 16 núcleos ao bot e deixa 3 livres (até a tarde de 30/11 eram 11), e usa tudo à noite; o treino roda na GPU daqui. Descoberto no caminho: o cabo de rede deste PC estava negociando 10 Mbit/s; reencaixado, voltou a 1000.
 
 Testes: a bateria rápida roda em 3,7 minutos em 14 processos e deixa de fora só os dois arquivos que treinam redes de verdade (11 minutos ou mais cada), que rodam quando o código do Gen1 muda. O teste que falhava às vezes comparava números de arquivo que o sistema reaproveita; corrigido.
+
+### Curva de aprendizado, 30/11
+
+A mesma rede maior (camadas 64/128), 4.000 passos na GPU, medida nas mesmas 140 partidas que nenhuma das duas vê (as 30 de validação da g0 mais 1 em cada 10 das outras):
+
+| Partidas no treino | Acerta quem ganha | Erro (0,693 = chute) | Jogadas (1,008 = chute) |
+|---|---|---|---|
+| 982 (g0+g1+g2) | 67,6% | 0,599 | 0,992 |
+| 491 (metade das mesmas) | em andamento | | |
+
+Tropeço no caminho: a primeira tentativa da metade pegou partidas que chegaram depois e acabou medida num conjunto diferente. Refeita sobre a lista exata da rede de 982 (`runs/gen1/curve-split.json`). Desde então todo treino grava em `split.json` as partidas que usou e as que separou, e `--split` repete essa divisão.
+
+**Noite de 30/11, automática (`runs/scripts/night_arena.sh`):** às 19h30, a rede com mais acerto enfrenta o bot de hoje no modo híbrido: 3v3, 10 s por lance para os dois lados, 30 pares com lados trocados, 14 núcleos. A geração deste PC para durante o confronto e volta depois com 15 núcleos, caindo para 13 às 8h25. O Mac gera a noite toda.
 
 ### Quinta partida, de Wasp, 30/11
 

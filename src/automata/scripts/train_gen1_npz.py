@@ -14,6 +14,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import random
 import time
@@ -37,6 +38,62 @@ from automata.training.native_trainer import (
 
 _Chunk = tuple[str, Path]  # (head, npz path)
 
+# Auxiliary targets (KataGo-style extra heads, training only): what changes for
+# the viewer's side between this stable boundary and the first boundary of the
+# next round. Read from the value rows already recorded, so every game counts.
+AUX_NAMES = (
+    "own_life",
+    "enemy_life",
+    "own_gold",
+    "enemy_gold",
+    "own_minions",
+    "enemy_minions",
+    "lane_advantage",
+)
+AUX_SCALE = np.asarray([1.0, 1.0, 4.0, 4.0, 2.0, 2.0, 0.5], dtype=np.float32)  # ~unit spread
+_AUX = {"on": False}
+_OWN, _ENEMY, _SELF, _ALLY, _MINION = 3, 4, 3, 4, 5  # vocabulary indices in the value schema
+
+
+@functools.cache
+def _aux_targets(game_dir: Path) -> tuple[np.ndarray, ...]:
+    """Per value chunk, ``[rows, len(AUX_NAMES)]`` scaled next-round changes; NaN
+    where the game ended before the viewer's next round."""
+    meta = json.loads((game_dir / "meta.json").read_text())
+    parts: dict[str, list[np.ndarray]] = {
+        key: [] for key in ("team", "rel", "lane", "round", "unit", "pos", "hero")
+    }
+    sizes = []
+    for index in range(int(meta["value_chunks"])):
+        with np.load(game_dir / f"value-{index:05d}.npz") as z:
+            parts["team"].append(z["t/TEAM/numeric"])
+            parts["rel"].append(z["t/TEAM/categorical"][..., 0])
+            parts["lane"].append(z["t/LANE/numeric"][:, 0, 2])
+            parts["round"].append(z["t/GLOBAL/numeric"][:, 0, 0])
+            parts["unit"].append(z["t/UNIT/categorical"])
+            parts["pos"].append(z["t/UNIT/numeric"][..., 3])
+            parts["hero"].append(z["t/HERO/categorical"][..., 2])
+            sizes.append(len(z["red"]))
+    p = {key: np.concatenate(value) for key, value in parts.items()}
+    rows = np.arange(len(p["round"]))
+    own = p["team"][rows, (p["rel"] == _OWN).argmax(1)]
+    enemy = p["team"][rows, (p["rel"] == _ENEMY).argmax(1)]
+    minion = (p["unit"][..., 0] == _MINION) & (p["pos"] > 0)
+    ally_minions = (minion & (p["unit"][..., 1] == _ALLY)).sum(1)
+    enemy_minions = (minion & (p["unit"][..., 1] != _ALLY)).sum(1)
+    feats = np.stack(
+        [own[:, 0], enemy[:, 0], own[:, 6], enemy[:, 6], ally_minions, enemy_minions, p["lane"]], 1
+    ).astype(np.float32)
+    viewer = (p["hero"] == _SELF).argmax(1)  # the viewer's position among the hero tokens
+    out = np.full(feats.shape, np.nan, dtype=np.float32)
+    for i in rows:
+        later = np.nonzero((viewer == viewer[i]) & (p["round"] == p["round"][i] + 1) & (rows > i))[
+            0
+        ]
+        if len(later):
+            out[i] = (feats[later[0]] - feats[i]) / AUX_SCALE
+    return tuple(np.split(out, np.cumsum(sizes)[:-1]))
+
 
 def _chunks(games: list[NpzGame]) -> list[_Chunk]:
     out: list[_Chunk] = []
@@ -55,10 +112,14 @@ def _load(chunk: _Chunk, winners: dict[Path, str]) -> tuple[str, dict[str, np.nd
     if head == "policy":
         return head, arrays, arrays.pop("policy_targets")
     red = arrays.pop("red")
+    if _AUX["on"]:
+        arrays["aux"] = _aux_targets(path.parent)[int(path.stem.split("-")[1])]
     return head, arrays, np.where(red == (winners[path.parent] == "RED"), 1.0, -1.0)
 
 
-def _losses(model, head, arrays, targets, device, schemas, entropy_weight):
+def _losses(
+    model, head, arrays, targets, device, schemas, entropy_weight, aux_head=None, aux_weight=0.0
+):
     decision_schema, value_schema = schemas
     target = torch.as_tensor(targets, dtype=torch.float32, device=device)
     rows = target.shape[0]
@@ -73,12 +134,21 @@ def _losses(model, head, arrays, targets, device, schemas, entropy_weight):
             row_weights=weights,
             entropy_weight=entropy_weight,
         )
-        return loss.total, float(loss.cross_entropy.detach()), None
+        return loss.total, float(loss.cross_entropy.detach()), None, None
+    aux = arrays.pop("aux", None)
     batch = value_batch(arrays, value_schema, device)
-    output = model.forward_stable_value(batch)
+    output, state = model.forward_stable_value_with_state(batch)
     loss = native_stable_value_loss(output, value_targets=target, row_weights=weights)
     correct = int(((output.value > 0) == (target > 0)).sum())
-    return loss.total, float(loss.bce.detach()), correct
+    total, aux_value = loss.total, None
+    if aux_head is not None and aux is not None:
+        aux_target = torch.as_tensor(aux, device=device)
+        valid = ~torch.isnan(aux_target[:, 0])
+        if bool(valid.any()):
+            aux_loss = torch.nn.functional.smooth_l1_loss(aux_head(state[valid]), aux_target[valid])
+            total = total + aux_weight * aux_loss
+            aux_value = float(aux_loss.detach())
+    return total, float(loss.bce.detach()), correct, aux_value
 
 
 def _prefetched(
@@ -92,12 +162,17 @@ def _prefetched(
 
 
 @torch.no_grad()
-def _evaluate(model, chunks, winners, device, schemas, pool) -> dict[str, float]:
+def _evaluate(model, chunks, winners, device, schemas, pool, aux_head=None) -> dict[str, float]:
     model.eval()
-    sums = {"policy": [0.0, 0], "value": [0.0, 0]}
+    sums = {"policy": [0.0, 0], "value": [0.0, 0], "aux": [0.0, 0]}
     correct = total = 0
     for head, arrays, targets in _prefetched(chunks, winners, pool):
-        _, value, right = _losses(model, head, arrays, targets, device, schemas, 0.0)
+        _, value, right, aux = _losses(
+            model, head, arrays, targets, device, schemas, 0.0, aux_head=aux_head
+        )
+        if aux is not None:
+            sums["aux"][0] += aux * len(targets)
+            sums["aux"][1] += len(targets)
         rows = len(targets)
         sums[head][0] += value * rows
         sums[head][1] += rows
@@ -105,11 +180,14 @@ def _evaluate(model, chunks, winners, device, schemas, pool) -> dict[str, float]
             correct += right
             total += rows
     model.train()
-    return {
+    result = {
         "policy_ce": sums["policy"][0] / max(1, int(sums["policy"][1])),
         "value_bce": sums["value"][0] / max(1, int(sums["value"][1])),
         "value_accuracy": correct / max(1, total),
     }
+    if sums["aux"][1]:
+        result["aux_loss"] = sums["aux"][0] / sums["aux"][1]
+    return result
 
 
 def main() -> None:
@@ -136,6 +214,12 @@ def main() -> None:
         type=int,
         default=1,
         help="train on every Kth game (2 = half), for learning curves",
+    )
+    parser.add_argument(
+        "--aux-weight",
+        type=float,
+        default=0.0,
+        help="weight of the training-only auxiliary targets (next-round changes); 0 = off",
     )
     parser.add_argument(
         "--split",
@@ -176,7 +260,15 @@ def main() -> None:
     )
     model = trainer.model.to(args.device)
     schemas = (trainer.decision_schema, trainer.stable_value_schema)
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
+    aux_head = None
+    if args.aux_weight > 0:
+        _AUX["on"] = True
+        width = args.state_width
+        aux_head = torch.nn.Sequential(
+            torch.nn.Linear(width, width), torch.nn.ReLU(), torch.nn.Linear(width, len(AUX_NAMES))
+        ).to(args.device)
+    trained = [*model.parameters(), *(aux_head.parameters() if aux_head is not None else [])]
+    optimizer = torch.optim.Adam(trained, lr=args.learning_rate)
 
     train = [game for root in args.data for game in iter_games(root / "train")]
     held_out = [game for root in args.data for game in iter_games(root / "validation")]
@@ -206,7 +298,7 @@ def main() -> None:
     )
 
     pool = ThreadPoolExecutor(8)
-    before = _evaluate(model, eval_chunks, winners, args.device, schemas, pool)
+    before = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out before: {json.dumps(before)}", flush=True)
     started = time.perf_counter()
     order: list[_Chunk] = []
@@ -219,10 +311,14 @@ def main() -> None:
         batch_chunks, order = order[: args.chunks_per_step], order[args.chunks_per_step :]
         optimizer.zero_grad(set_to_none=True)
         for head, arrays, targets in _prefetched(batch_chunks, winners, pool):
-            loss, value, _ = _losses(model, head, arrays, targets, args.device, schemas, 0.0)
+            loss, value, _, aux = _losses(
+                model, head, arrays, targets, args.device, schemas, 0.0, aux_head, args.aux_weight
+            )
             (loss / len(batch_chunks)).backward()
             running[head].append(value)
-        torch.nn.utils.clip_grad_norm_(model.parameters(), config.max_gradient_norm)
+            if aux is not None:
+                running.setdefault("aux", []).append(aux)
+        torch.nn.utils.clip_grad_norm_(trained, config.max_gradient_norm)
         optimizer.step()
         if step % 100 == 0 or step == args.steps:
             means = {
@@ -231,10 +327,11 @@ def main() -> None:
             print(
                 f"step {step}: train policy_ce {means.get('policy', float('nan')):.3f} "
                 f"value_bce {means.get('value', float('nan')):.3f} "
-                f"({(time.perf_counter() - started) / step:.2f} s/step)",
+                + (f"aux {means['aux']:.3f} " if "aux" in means else "")
+                + f"({(time.perf_counter() - started) / step:.2f} s/step)",
                 flush=True,
             )
-    after = _evaluate(model, eval_chunks, winners, args.device, schemas, pool)
+    after = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out after: {json.dumps(after)}", flush=True)
 
     model.to("cpu")

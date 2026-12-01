@@ -263,6 +263,13 @@ class Gen1PolicyValueModel(nn.Module):
 
     def forward_stable_value(self, batch: StableValueBatch) -> StableValueHeadOutput:
         """Evaluate stable-boundary state value without touching policy components."""
+        return self.forward_stable_value_with_state(batch)[0]
+
+    def forward_stable_value_with_state(
+        self, batch: StableValueBatch
+    ) -> tuple[StableValueHeadOutput, Tensor]:
+        """``forward_stable_value`` plus the state vector it reads, for training-only
+        extra heads (auxiliary targets) that are not part of the exported model."""
         embeddings = self._encode_graph(batch.graph)
         batch_size = batch.graph.tokens[self.token_kinds[0]].mask.shape[0]
         if len(batch.viewers) != batch_size:
@@ -274,7 +281,7 @@ class Gen1PolicyValueModel(nn.Module):
             label="stable-value context",
         )
         state = self._encode_state(embeddings, batch.graph, context)
-        return StableValueHeadOutput(value=self.value_head(state).squeeze(-1))
+        return StableValueHeadOutput(value=self.value_head(state).squeeze(-1)), state
 
     def _encode_graph(self, graph: GraphBatch) -> dict[str, Tensor]:
         if graph.token_kinds != self.token_kinds:

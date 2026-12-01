@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v26 · 01/12** — Achada a causa de a rede não aprender jogadas: na busca usada para gerar as partidas, a conta de material dá a mesma nota para todas as jogadas, então as visitas saem quase iguais. Mais simulações não resolvem: com 32, 64 ou 128 a jogada favorita fica sempre com ~50% das visitas, e explorar menos também não muda. Com 32 simulações, a geração joga o mesmo que a regra de bolso em 86% dos lances.
 - **v25 · 01/12** — Confronto híbrido: a rede de 982 partidas, avaliando o fim de cada simulação de 2 rodadas, empatou com o bot de hoje (31 de 60, 52%). É o primeiro resultado da rede que não perde: antes, o melhor era 27%. Ainda não é vitória, que pede 38 de 60.
 - **v24 · 30/11** — Toda partida de confronto agora vira replay, que dá para assistir lance a lance no visualizador do jogo (`/replay/<id>`). A página de acompanhamento tem um link "ver" em cada partida. O confronto da noite recomeçou às 20h11 já gravando.
 - **v23 · 30/11** — Curva de aprendizado: com metade das partidas a rede acerta 63,5%, com todas 67,6%, mas o erro da probabilidade não melhorou e as jogadas ficaram iguais. Mais partidas ajudam pouco na avaliação e nada nas jogadas; o próximo ganho deve vir de mais simulações por lance.
@@ -152,6 +153,27 @@ Tropeço no caminho: a primeira tentativa da metade pegou partidas que chegaram 
 | **982 partidas, híbrido, 10 s** | **31 de 60 (52%; intervalo de 95%: 39–64%)** |
 
 Empate técnico: no fim das simulações, a nota da rede já vale pelo menos tanto quanto a conta de material. Para contar como vitória seriam 38 de 60. Detalhes: 16 de 30 jogando de vermelho e 15 de 30 de azul. Em 6 pares a rede ganhou dos dois lados, em 5 perdeu dos dois e em 19 dividiu, então a composição pesa muito. Mediana de 8 rodadas e 77 min por partida, nenhuma decisão caiu no plano B por falta de tempo. Por herói da rede (amostras pequenas): Xargatha 14 de 19 e Brogan 11 de 16 foram bem; Min 5 de 16, Misa 5 de 13 e Silverarrow 6 de 17 foram mal. Todas as 60 partidas estão gravadas como replay.
+
+**Como o confronto terminou:** 52 das 60 partidas acabaram com um lado sem vidas. A rede ganhou 6 por empurrão de lane, e o bot de hoje só 2 (1 empurrão e 1 último empurrão). Num mesmo par (Xargatha, Wasp e Gydion contra Wuk, Swift e Silverarrow) ela empurrou a lane jogando dos dois lados. É um indício, ainda com poucas partidas, de que a nota da rede enxerga a lane que a conta de material ignora.
+
+### Por que a rede não aprende jogadas, madrugada de 01/12
+
+A meta de jogadas é a proporção de visitas da busca em cada opção, e ela sai quase uniforme. Medições:
+
+| Medida | Resultado |
+|---|---|
+| Custo por decisão, 3v3, com 32 / 64 / 128 simulações | 1,05 / 1,78 / 2,75 s (2v2: 0,88 / 1,19 / 2,17 s) |
+| Quão decidida é a meta, com 32 / 64 / 128 simulações | entropia 0,98 / 0,99 / 1,005; a favorita fica com ~50% em todas |
+| Mesmas posições (decisões com 3+ opções), 32 simulações: conta de material × nota da rede | a favorita com 23,3% × 23,4% das visitas, praticamente iguais |
+| Explorando menos (constante 0,3 em vez de 1,4) | 24–25%, quase nada muda |
+| Diferença entre a nota da melhor e da pior jogada (escala 0 a 1), busca do treino | material: 0,000 (mediana e 90%); rede: 0,007 (90%: 0,047) |
+| A mesma diferença com simulações de 2 rodadas (o bot de hoje e o híbrido) | material: 0,069 (90%: 0,283); rede: 0,085 (90%: 0,578) |
+| Opções que a busca chega a testar com 32 simulações | 5,8 de 12,7 em média |
+| A geração escolhe o mesmo que a regra de bolso | 86% com 32 simulações, 91% com 8; 8 × 32 concordam em 80% |
+
+**Leitura:** na busca do treino, a nota só olha a próxima fronteira estável, e até lá a conta de material quase nunca muda. Todas as jogadas empatam. As visitas seguem a ordem da regra de bolso e a exploração, e metade das opções nem é testada. Por isso a meta de jogadas é quase uniforme, e mais simulações ou menos exploração não mudam isso. Com simulações de 2 rodadas as notas se separam, e a da rede bem mais, mas cada simulação desse tipo custa ~1,5 s, dezenas de vezes mais caro. As partidas de treino são, no fundo, a regra de bolso jogando com ruído, o que serve para a nota de quem ganha (que aprende com o resultado) e não para as jogadas.
+
+**Opções em aberto:** (1) gerar com 8 simulações em vez de 32, já que quase nada muda, e ter mais partidas por hora para a nota de quem ganha; (2) para as jogadas, usar as notas das jogadas como meta em vez das visitas, com simulações de 2 rodadas e a rede no fim, que é caro e fica para depois; (3) no bot de vocês, a rede entra só como nota no fim das simulações (o modo híbrido), que não depende das jogadas.
 
 **Noite de 30/11, automática (`runs/scripts/night_arena.sh`):** às 19h30, a rede com mais acerto enfrenta o bot de hoje no modo híbrido: 3v3, 10 s por lance para os dois lados, 30 pares com lados trocados, 14 núcleos. A geração deste PC para durante o confronto e volta depois com 15 núcleos, caindo para 13 às 8h25. O Mac gera a noite toda.
 

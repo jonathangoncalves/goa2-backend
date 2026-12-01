@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v25 · 01/12** — Confronto híbrido: a rede de 982 partidas, avaliando o fim de cada simulação de 2 rodadas, empatou com o bot de hoje (31 de 60, 52%). É o primeiro resultado da rede que não perde: antes, o melhor era 27%. Ainda não é vitória, que pede 38 de 60.
 - **v24 · 30/11** — Toda partida de confronto agora vira replay, que dá para assistir lance a lance no visualizador do jogo (`/replay/<id>`). A página de acompanhamento tem um link "ver" em cada partida. O confronto da noite recomeçou às 20h11 já gravando.
 - **v23 · 30/11** — Curva de aprendizado: com metade das partidas a rede acerta 63,5%, com todas 67,6%, mas o erro da probabilidade não melhorou e as jogadas ficaram iguais. Mais partidas ajudam pouco na avaliação e nada nas jogadas; o próximo ganho deve vir de mais simulações por lance.
 - **v22 · 30/11** — Rede com 982 partidas (g0+g1+g2): acerta quem ganha em 67,6% de 140 partidas fora do treino. A rede com metade das partidas teve que recomeçar, porque estava sendo medida em outras partidas; agora todo treino grava a lista das que usou. Noite automática: confronto híbrido 3v3 com 10 s por lance contra o bot de hoje.
@@ -141,6 +142,16 @@ A mesma rede maior (camadas 64/128), 4.000 passos na GPU, medida nas mesmas 140 
 **Leitura:** dobrar as partidas subiu o acerto em 4 pontos (63,5% → 67,6%), mas o erro da probabilidade ficou igual (0,594 × 0,599) e as jogadas não mudaram nada (0,994 × 0,992). Para a avaliação de quem ganha, o sinal é misto: mais partidas ajudam um pouco. Para as jogadas, não ajudam: a professora (32 simulações) é indecisa, então a melhora tem que vir de metas melhores, com mais simulações por lance, e não de mais partidas iguais.
 
 Tropeço no caminho: a primeira tentativa da metade pegou partidas que chegaram depois e acabou medida num conjunto diferente. Refeita sobre a lista exata da rede de 982 (`runs/gen1/curve-split.json`). Desde então todo treino grava em `split.json` as partidas que usou e as que separou, e `--split` repete essa divisão.
+
+**Confronto híbrido, noite de 30/11 para 01/12:** a rede de 982 partidas (`curve-full-model`) jogou contra o bot de hoje em 3v3, com 10 s por lance para os dois lados e 30 pares de lados trocados. As simulações eram as do bot de hoje; só a nota no fim de cada uma vinha da rede.
+
+| Confronto contra o bot de hoje | Vitórias da rede |
+|---|---|
+| g0, a rede guia tudo, 3 s | 1 de 60 (2%) |
+| g0+g1, rede só avaliando logo após a jogada, 3 s | 8 de 30 (27%) |
+| **982 partidas, híbrido, 10 s** | **31 de 60 (52%; intervalo de 95%: 39–64%)** |
+
+Empate técnico: no fim das simulações, a nota da rede já vale pelo menos tanto quanto a conta de material. Para contar como vitória seriam 38 de 60. Detalhes: 16 de 30 jogando de vermelho e 15 de 30 de azul. Em 6 pares a rede ganhou dos dois lados, em 5 perdeu dos dois e em 19 dividiu, então a composição pesa muito. Mediana de 8 rodadas e 77 min por partida, nenhuma decisão caiu no plano B por falta de tempo. Por herói da rede (amostras pequenas): Xargatha 14 de 19 e Brogan 11 de 16 foram bem; Min 5 de 16, Misa 5 de 13 e Silverarrow 6 de 17 foram mal. Todas as 60 partidas estão gravadas como replay.
 
 **Noite de 30/11, automática (`runs/scripts/night_arena.sh`):** às 19h30, a rede com mais acerto enfrenta o bot de hoje no modo híbrido: 3v3, 10 s por lance para os dois lados, 30 pares com lados trocados, 14 núcleos. A geração deste PC para durante o confronto e volta depois com 15 núcleos, caindo para 13 às 8h25. O Mac gera a noite toda.
 

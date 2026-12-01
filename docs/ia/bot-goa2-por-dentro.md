@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v28 · 01/12** — Decidido: gerar com 8 simulações por lance em vez de 32. A g4 sai 2,7× mais rápida, com partidas praticamente iguais e mais curtas (~10 rodadas em vez de 13). Plano a seguir, tirado do KataGo e do Gumbel AlphaZero: tarefas extras para a rede e meta de jogadas a partir das notas das jogadas.
 - **v27 · 01/12** — Rede com 2.103 partidas (g0 a g3): acerta 68,8% nas mesmas 140, e o erro da probabilidade caiu de 0,599 para 0,550. Mais partidas melhoram a nota de quem ganha; as jogadas seguem paradas.
 - **v26 · 01/12** — Achada a causa de a rede não aprender jogadas: na busca usada para gerar as partidas, a conta de material dá a mesma nota para todas as jogadas, então as visitas saem quase iguais. Mais simulações não resolvem: com 32, 64 ou 128 a jogada favorita fica sempre com ~50% das visitas, e explorar menos também não muda. Com 32 simulações, a geração joga o mesmo que a regra de bolso em 86% dos lances.
 - **v25 · 01/12** — Confronto híbrido: a rede de 982 partidas, avaliando o fim de cada simulação de 2 rodadas, empatou com o bot de hoje (31 de 60, 52%). É o primeiro resultado da rede que não perde: antes, o melhor era 27%. Ainda não é vitória, que pede 38 de 60.
@@ -178,6 +179,29 @@ A meta de jogadas é a proporção de visitas da busca em cada opção, e ela sa
 **Leitura:** na busca do treino, a nota só olha a próxima fronteira estável, e até lá a conta de material quase nunca muda. Todas as jogadas empatam. As visitas seguem a ordem da regra de bolso e a exploração, e metade das opções nem é testada. Por isso a meta de jogadas é quase uniforme, e mais simulações ou menos exploração não mudam isso. Com simulações de 2 rodadas as notas se separam, e a da rede bem mais, mas cada simulação desse tipo custa ~1,5 s, dezenas de vezes mais caro. As partidas de treino são, no fundo, a regra de bolso jogando com ruído, o que serve para a nota de quem ganha (que aprende com o resultado) e não para as jogadas.
 
 **Opções em aberto:** (1) gerar com 8 simulações em vez de 32, já que quase nada muda, e ter mais partidas por hora para a nota de quem ganha; (2) para as jogadas, usar as notas das jogadas como meta em vez das visitas, com simulações de 2 rodadas e a rede no fim, que é caro e fica para depois; (3) no bot de vocês, a rede entra só como nota no fim das simulações (o modo híbrido), que não depende das jogadas.
+
+### Geração mais barata e o plano a seguir, 01/12
+
+Medido no Mac (4 partidas por configuração, os mesmos heróis, com a geração rodando ao lado):
+
+| Simulações por lance | Por partida | Por lance | Rodadas (média) |
+|---|---|---|---|
+| 32 (até a g3) | 11,7 min | ~0,65 s | 13,3 |
+| **8 (g4 em diante)** | **4,4 min (2,7×)** | ~0,33 s | 9,8 |
+| 1 | 3,1 min (3,8×) | ~0,25 s | 8,8 |
+
+Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem entre o que escolher, e as aberturas deixariam de variar. As partidas com 32 também eram mais longas, provavelmente porque as simulações a mais só trocavam lances empatados por outros ao acaso. A g3 fechou com 1.555 partidas; a g4 (18 heróis, 8 simulações) começou às 9h24.
+
+**Decisão do Jonathan, 01/12:** começar pela geração mais barata. Sobre reforçar os sinais e avaliar jogadas à mão:
+- **Nota de quem ganha:** o sinal é raro (um resultado por partida, ~1.000 lances), mas funciona. O jeito seguro de reforçar são tarefas extras: a rede prever moedas, mortes, lacaios e empurrões da rodada. Dar pontos por isso fica para depois, e só na forma que não muda a melhor estratégia (*potential-based shaping*).
+- **Jogadas:** o sinal não é fraco, é vazio (visitas iguais). Precisa de outra forma de montar a meta.
+- **Avaliar jogadas à mão:** vale como régua (perguntas de prova), não como dado de treino. As partidas inteiras do Jonathan valem mais como exemplo.
+
+**Ideias da literatura que entram no plano:**
+- **KataGo** ([arXiv 1902.10565](https://arxiv.org/pdf/1902.10565)): (1) número de simulações sorteado por lance, com a maioria barata e só uma fração com busca completa, e só essa fração vira meta de jogada; (2) tarefas extras (de quem é cada casa, placar). O autor conclui que prever pedaços do objetivo acelera muito o treino. O artigo fala em ~50× menos computação que projetos comparáveis.
+- **Gumbel AlphaZero** ([ICLR 2022](https://iclr.cc/virtual/2022/spotlight/6419)): com poucas simulações, a contagem de visitas não serve de meta. Monta-se a meta a partir da nota estimada de cada jogada, e funciona com pouquíssimas simulações. Combina com a medição de 01/12: nas simulações de 2 rodadas com a rede no fim, as notas separam as jogadas, mas as visitas não.
+
+**Ordem:** (1) geração com 8 simulações, feita; (2) tarefas extras no treino; (3) meta de jogadas a partir das notas, com a busca cara (2 rodadas e a rede no fim) só numa fração dos lances.
 
 **Noite de 30/11, automática (`runs/scripts/night_arena.sh`):** às 19h30, a rede com mais acerto enfrenta o bot de hoje no modo híbrido: 3v3, 10 s por lance para os dois lados, 30 pares com lados trocados, 14 núcleos. A geração deste PC para durante o confronto e volta depois com 15 núcleos, caindo para 13 às 8h25. O Mac gera a noite toda.
 

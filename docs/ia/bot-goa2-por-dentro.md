@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v31 · 01/12** — Tarefas extras testadas: a rede treinada também para prever o que muda até a próxima rodada (vidas, moedas, lacaios e zona da wave) acerta quem ganha em 70,3% das mesmas 140 partidas, contra 68,8% sem elas, e o erro da probabilidade cai de 0,550 para 0,540. O ganho é pequeno, mas veio de graça: a cabeça extra só existe no treino. Decidido: as tarefas extras ficam ligadas por padrão.
 - **v30 · 01/12** — Na sétima partida, os bots esqueceram a wave: no round 4 ela estava a um push da base vermelha e os seis heróis brigavam no meio, a 3–8 casas dela. A causa: a nota do bot de hoje conta vidas, ouro e lacaios, mas não onde a wave está. Medido nas partidas de treino: uma zona de wave vale ~1,8 vida, um lacaio ~0,4. Com esses pesos, a nota acerta 70,2% em vez de 65,6%. Teste desta noite: nota nova contra o bot de hoje, 60 partidas. Corrigidos mais 4 turnos perdidos no "escolha um" (Tree Slam do Wuk): quando nenhuma opção tem alvo, o ataque nem é oferecido. O vermelho ganhou a partida na R7, por eliminação.
 - **v29 · 01/12** — Corrigido um erro claro: nas cartas de "escolha um" (65 escolhas, 25 heróis), o bot pegava sempre a última opção, mesmo quando ela não fazia nada. O motor agora não oferece a opção sem alvo, e a regra de bolso não prefere nenhuma. A geração das duas máquinas e o servidor já rodam a versão corrigida (`2e5a2da`). Tarefas extras (estilo KataGo) prontas, em teste.
 - **v28 · 01/12** — Decidido: gerar com 8 simulações por lance em vez de 32. A g4 sai 2,7× mais rápida, com partidas praticamente iguais e mais curtas (~10 rodadas em vez de 13). Plano a seguir, tirado do KataGo e do Gumbel AlphaZero: tarefas extras para a rede e meta de jogadas a partir das notas das jogadas.
@@ -203,7 +204,18 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 - **KataGo** ([arXiv 1902.10565](https://arxiv.org/pdf/1902.10565)): (1) número de simulações sorteado por lance, com a maioria barata e só uma fração com busca completa, e só essa fração vira meta de jogada; (2) tarefas extras (de quem é cada casa, placar). O autor conclui que prever pedaços do objetivo acelera muito o treino. O artigo fala em ~50× menos computação que projetos comparáveis.
 - **Gumbel AlphaZero** ([ICLR 2022](https://iclr.cc/virtual/2022/spotlight/6419)): com poucas simulações, a contagem de visitas não serve de meta. Monta-se a meta a partir da nota estimada de cada jogada, e funciona com pouquíssimas simulações. Combina com a medição de 01/12: nas simulações de 2 rodadas com a rede no fim, as notas separam as jogadas, mas as visitas não.
 
-**Ordem:** (1) geração com 8 simulações, feita; (2) tarefas extras no treino; (3) meta de jogadas a partir das notas, com a busca cara (2 rodadas e a rede no fim) só numa fração dos lances.
+**Ordem:** (1) geração com 8 simulações, feita; (2) tarefas extras no treino, feita (v31); (3) meta de jogadas a partir das notas, com a busca cara (2 rodadas e a rede no fim) só numa fração dos lances.
+
+### Tarefas extras no treino, 01/12
+
+Mesmas 2.103 partidas, mesmas 140 separadas e mesmos 6.000 passos da rede all-g3-model. A única diferença é uma cabeça extra, usada só no treino, que prevê a mudança até a primeira decisão da próxima rodada, para o lado de quem decide: vidas próprias e inimigas, moedas próprias e inimigas, lacaios próprios e inimigos e zona da wave (`--aux-weight 0.5`, `1ced65b`).
+
+| Rede | Acerta quem ganha | Erro da probabilidade | Jogadas |
+|---|---|---|---|
+| all-g3-model (sem extras) | 68,8% | 0,550 | 0,992 |
+| all-g3-aux-model (com extras, digest `fc2d3b7b…`) | 70,3% | 0,540 | 0,991 |
+
+Melhora pequena, e é uma rodada de cada, sem repetir com outra semente. Mesmo assim o sentido é o esperado e o custo na hora de jogar é zero, porque a cabeça extra não é exportada. Por isso as extras ficam ligadas por padrão (`train_gen1_npz --aux-weight` agora vale 0,5). A meta de jogadas não mudou, como previsto: ela depende das metas planas (v26), que é o passo (3) do plano.
 
 ### Sétima partida (Brogan) e a wave esquecida, 01/12
 

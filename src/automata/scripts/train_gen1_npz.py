@@ -218,8 +218,9 @@ def main() -> None:
     parser.add_argument(
         "--aux-weight",
         type=float,
-        default=0.0,
-        help="weight of the training-only auxiliary targets (next-round changes); 0 = off",
+        default=0.5,
+        help="weight of the training-only auxiliary targets (next-round changes); 0 = off."
+        " On by default since all-g3-aux-model: 70.3%%/0.540 vs 68.8%%/0.550 without",
     )
     parser.add_argument(
         "--split",

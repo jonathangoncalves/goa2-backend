@@ -193,4 +193,32 @@ class HeuristicLeafEvaluator:
         )
 
 
-__all__ = ["HeuristicLeafEvaluator", "HeuristicPrior"]
+class FittedMaterialLeafEvaluator(HeuristicLeafEvaluator):
+    """Same leaf, material weighed as the games weigh it: a logistic fit of the
+    winner on the Gen1 value rows (g0-g3, 2,103 games; 70.2% on the 140 held
+    out vs 65.6% for the v4 recipe), in life counters. Adds where the wave is,
+    which v4 ignores until a push ends the game."""
+
+    recipe_id = "public-consequence-fitted-v1"
+    GOLD, MINION, LANE_ZONE = 0.03, 0.39, 1.78
+
+    @staticmethod
+    def _public_material(state: GameState, perspective: TeamColor) -> float:
+        cls = FittedMaterialLeafEvaluator
+        sign = {perspective: 1.0}
+        score = 0.0
+        for color, team in state.teams.items():
+            s = sign.get(color, -1.0)
+            minions = sum(1 for m in team.minions if state.has_board_presence(str(m.id)))
+            gold = sum(hero.gold for hero in team.heroes)
+            score += s * (team.life_counters + cls.GOLD * gold + cls.MINION * minions)
+        for lane_id, zones in state.board.lanes.items():
+            zone = state.battle_zones.get(lane_id)
+            if zone in zones:
+                # Lanes run red base -> blue base: a wave nearer blue is red's.
+                advantage = zones.index(zone) - (len(zones) - 1) / 2
+                score += cls.LANE_ZONE * (advantage if perspective == TeamColor.RED else -advantage)
+        return score
+
+
+__all__ = ["FittedMaterialLeafEvaluator", "HeuristicLeafEvaluator", "HeuristicPrior"]

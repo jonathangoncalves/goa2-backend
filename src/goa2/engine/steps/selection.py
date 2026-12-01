@@ -406,7 +406,7 @@ class SelectStep(GameStep):
         options_for_request = valid_candidates
         if self.target_type == TargetType.NUMBER and self.number_labels:
             offered = valid_candidates
-            if len(valid_candidates) > 1 and probing() <= 0:
+            if len(valid_candidates) > 1 and probing() <= 2:
                 # "Choose one" modes: a mode that would stop for want of a target
                 # before anything happens is not on offer, like an attack with no
                 # target (see goa2.engine.probe). Only the offer narrows: an answer
@@ -414,6 +414,10 @@ class SelectStep(GameStep):
                 useful = [
                     n for n in valid_candidates if choice_does_something(state, self, n, floor=0)
                 ]
+                if not useful and probing() > 0:
+                    # Tried while offering the action itself: no mode can do
+                    # anything, so neither can the action (as with a spell).
+                    return StepResult(is_finished=True, abort_action=True)
                 offered = useful or valid_candidates
             options_for_request = [
                 InputOption(

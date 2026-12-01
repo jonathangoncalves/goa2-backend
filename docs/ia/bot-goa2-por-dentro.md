@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v30 · 01/12** — Na sétima partida, os bots esqueceram a wave: no round 4 ela estava a um push da base vermelha e os seis heróis brigavam no meio, a 3–8 casas dela. A causa: a nota do bot de hoje conta vidas, ouro e lacaios, mas não onde a wave está. Medido nas partidas de treino: uma zona de wave vale ~1,8 vida, um lacaio ~0,4. Com esses pesos, a nota acerta 70,2% em vez de 65,6%. Teste desta noite: nota nova contra o bot de hoje, 60 partidas. Corrigidos mais 4 turnos perdidos no "escolha um" (Tree Slam do Wuk): quando nenhuma opção tem alvo, o ataque nem é oferecido. O vermelho ganhou a partida na R7, por eliminação.
 - **v29 · 01/12** — Corrigido um erro claro: nas cartas de "escolha um" (65 escolhas, 25 heróis), o bot pegava sempre a última opção, mesmo quando ela não fazia nada. O motor agora não oferece a opção sem alvo, e a regra de bolso não prefere nenhuma. A geração das duas máquinas e o servidor já rodam a versão corrigida (`2e5a2da`). Tarefas extras (estilo KataGo) prontas, em teste.
 - **v28 · 01/12** — Decidido: gerar com 8 simulações por lance em vez de 32. A g4 sai 2,7× mais rápida, com partidas praticamente iguais e mais curtas (~10 rodadas em vez de 13). Plano a seguir, tirado do KataGo e do Gumbel AlphaZero: tarefas extras para a rede e meta de jogadas a partir das notas das jogadas.
 - **v27 · 01/12** — Rede com 2.103 partidas (g0 a g3): acerta 68,8% nas mesmas 140, e o erro da probabilidade caiu de 0,599 para 0,550. Mais partidas melhoram a nota de quem ganha; as jogadas seguem paradas.
@@ -203,6 +204,39 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 - **Gumbel AlphaZero** ([ICLR 2022](https://iclr.cc/virtual/2022/spotlight/6419)): com poucas simulações, a contagem de visitas não serve de meta. Monta-se a meta a partir da nota estimada de cada jogada, e funciona com pouquíssimas simulações. Combina com a medição de 01/12: nas simulações de 2 rodadas com a rede no fim, as notas separam as jogadas, mas as visitas não.
 
 **Ordem:** (1) geração com 8 simulações, feita; (2) tarefas extras no treino; (3) meta de jogadas a partir das notas, com a busca cara (2 rodadas e a rede no fim) só numa fração dos lances.
+
+### Sétima partida (Brogan) e a wave esquecida, 01/12
+
+Partida `e964b471ba5d`, com os mesmos heróis da sexta e o "escolha um" já corrigido. O vermelho ganhou por eliminação na R7T2, com 5 vidas contra 0. O azul morreu 6 vezes e o vermelho 2. Das 6 mortes azuis, 4 foram do Brogan. Você notou que os bots atacam demais e esquecem de se posicionar para a próxima wave.
+
+| | Sexta (`4d817e4bae3c`) | Sétima (`e964b471ba5d`) |
+|---|---|---|
+| Fim | encerrada na R5T2 | vermelho ganhou na R7T2, 5 vidas × 0 |
+| Mortes | azul 6, vermelho 0 | azul 6, vermelho 2 |
+| Turnos sem efeito no "escolha um" | 5 (opção sem alvo) | 4, todos do Tree Slam sem nenhuma opção com alvo (R3T2, R4T1, R5T2, R6T1) |
+| HOLD podendo se posicionar | 3 | 4 (Min R1T4, Swift R5T3, Wuk R5T4, Swift R6T1) |
+| Andar para a mesma casa | 1 (Min) | 0 |
+| Defesas | todas certas | certas, menos uma (Gydion R6T1) |
+
+- **O que os números mostram.** No fim do round 3, o vermelho ficou sem lacaios no meio e houve push: a wave foi para a praia vermelha, a um push da base vermelha. Se o vermelho ficasse sem lacaios ali, o azul ganhava. No round 4 inteiro, os seis heróis (o Brogan também) ficaram no meio, a 3–8 casas da wave, e nenhum herói matou lacaio. No jogo todo, Wuk e Gydion mataram 0 lacaios, os bots azuis 2 e o Brogan 3. Nos rounds 1–3, os bots vermelhos mataram heróis 3 vezes, mas os lacaios vermelhos no meio caíram de 6 para 1.
+- **Por quê.** A busca de hoje simula 2 rounds e dá ao fim uma nota: vidas + 0,1 por moeda + 0,25 por ponto de lacaio (lacaio comum = 2, pesado = 4). A posição da wave não entra. Ela só conta quando o push termina o jogo, o que quase nunca cabe em 2 rounds. Para a busca, ir até a wave não vale nada, e acertar um herói vale.
+- **Quanto vale cada coisa, medido nas partidas.** Ajuste de chance de vitória (regressão logística) nas linhas de valor das 2.103 partidas de treino (g0 a g3), conferido nas mesmas 140 separadas que medem as redes:
+
+| Nota | Acerta quem ganha | Erro da probabilidade |
+|---|---|---|
+| Nota de hoje | 65,6% | 0,624 |
+| Mesmos itens, pesos ajustados | 67,2% | 0,612 |
+| Ajustada, com a zona da wave | 70,2% | 0,588 |
+| Rede all-g3-model (referência) | 68,8% | 0,550 |
+
+Pesos ajustados, em vidas: **zona de wave 1,78**, lacaio 0,39 (contado por unidade), moeda 0,03. Pelos dados, abater um herói (1 vida + moedas) vale uns 2,5 lacaios; o número sai das partidas, não de preferência nossa.
+- **A rede já aprende isso sozinha.** Nas 60 partidas do confronto híbrido (v25), no round logo depois de levar um push, os heróis da rede ficaram em média a 1,3 casa da wave, contra 2,0 do bot de hoje. Heróis da rede mataram 16 lacaios, contra 4 do bot. A tarefa extra "zona da wave na próxima rodada", em teste, ensina isso diretamente.
+- **Depois do push de volta (R5), de novo.** O Brogan e o Wuk foram à praia e, no fim do R5, os lacaios vermelhos ganharam a batalha (6 × 3). A wave voltou ao meio. Nos rounds 6 e 7, o Wuk ficou na praia, a 2–3 casas da wave, plantando árvores, e o Gydion renasceu e ficou a 5 casas preparando feitiços. Quem lutou na wave foi o Brogan, sozinho contra os três azuis.
+- **Defesa.** Todas certas, inclusive o Sidestep do Tigerclaw (R5T3), que bloqueia ataque à distância de qualquer valor. A exceção é a R6T1: o Gydion já não tinha carta que segurasse o segundo ataque (precisava de 6), jogou a de 3 e morreu do mesmo jeito. Perdeu a carta à toa.
+- **Menor, de novo:** com o Mystic Saplings (R7T1), o Wuk move a mesma árvore duas vezes.
+- **Turnos perdidos.** Na R3T2, R4T1, R5T2 e R6T1, o Wuk atacou com Tree Slam sem lacaio nem árvore ao lado, e o turno acabou sem nada. A correção da v29 tirava só a opção sem alvo e, quando nenhuma servia, mostrava todas. Agora, quando o motor ensaia o ataque para saber se o oferece, um "escolha um" sem nenhuma opção útil interrompe o ensaio, como já acontecia com os feitiços do Gydion. Assim, o ataque nem aparece. Refeita a partida com a correção, nos quatro turnos o motor oferece só andar, ficar ou limpar.
+
+**Teste da noite de 01/12 (`runs/scripts/night_fitted.sh`):** às 19h30, a busca de hoje com a nota ajustada (`FittedMaterialLeafEvaluator`, `gen1_arena --mode fitted`, sem rede) enfrenta o bot de hoje: 3v3, 10 s por lance para os dois lados, 30 pares com lados trocados, 14 núcleos. Se ganhar com folga (38 de 60), a nota nova passa a valer no bot ao vivo e na geração.
 
 ### Sexta partida (Brogan) e o erro do "escolha um", 01/12
 

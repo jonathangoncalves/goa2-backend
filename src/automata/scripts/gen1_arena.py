@@ -9,7 +9,9 @@ format that decides (the group's default).
 
 Modes: ``full`` (above); ``value`` (today's search, the net values each stable
 transition instead of material); ``hybrid`` (today's search and 2-round
-heuristic rollout, the net values where the rollout stops, see HybridLeaf).
+heuristic rollout, the net values where the rollout stops, see HybridLeaf);
+``fitted`` (no net: today's search with material weighed as fitted on the
+games, wave position included, see FittedMaterialLeafEvaluator).
 
   PYTHONPATH=src python -m automata.scripts.gen1_arena \\
       --model runs/gen1/g0-model --digest <model digest> --pairs 30 --workers 12
@@ -193,7 +195,7 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
         seed=seed,
     )
     model_team = TeamColor.RED if model_is_red else TeamColor.BLUE
-    runtime = _runtime(model, digest, heroes)
+    runtime = None if mode == "fitted" else _runtime(model, digest, heroes)
     agents = {}
     for index, hero in enumerate(h for team in state.teams.values() for h in team.heroes):
         if hero.team == model_team and mode == "value":
@@ -206,6 +208,12 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
                 LearnedStableValueEvaluator(runtime),
                 seconds=seconds,
                 leaf_mode="STABLE_TRANSITION",
+            )
+        elif hero.team == model_team and mode == "fitted":
+            from automata.search.heuristic import FittedMaterialLeafEvaluator
+
+            agents[str(hero.id)] = _agent(
+                seed * 10 + index, iterations, FittedMaterialLeafEvaluator(), seconds=seconds
             )
         elif hero.team == model_team and mode == "hybrid":
             from automata.agents.heuristic_agent import HeuristicAgent
@@ -226,7 +234,9 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
         f"arena:{digest}:{mode}:{seconds}:{seed}:{model_is_red}".encode()
     ).hexdigest()[:12]
     names = {
-        str(hero.id): "Rede" if hero.team == model_team else "Bot de hoje"
+        str(hero.id): ("Nota nova" if mode == "fitted" else "Rede")
+        if hero.team == model_team
+        else "Bot de hoje"
         for team in state.teams.values()
         for hero in team.heroes
     }
@@ -271,8 +281,8 @@ def play(job: tuple[Any, ...]) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--digest", required=True)
+    parser.add_argument("--model", help="not needed with --mode fitted")
+    parser.add_argument("--digest")
     parser.add_argument("--pairs", type=int, default=30)
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--iterations", type=int, default=200, help="cap; time usually binds")
@@ -283,13 +293,16 @@ def main() -> None:
     parser.add_argument("--first-seed", type=int, default=6_000_000)
     parser.add_argument(
         "--mode",
-        choices=("full", "value", "hybrid"),
+        choices=("full", "value", "hybrid", "fitted"),
         default="full",
         help="full: the net guides the whole search; value: today's search, net only judges"
-        " positions; hybrid: today's search and rollout, net judges where the rollout stops",
+        " positions; hybrid: today's search and rollout, net judges where the rollout stops;"
+        " fitted: no net, today's search with the material fitted on the games",
     )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.mode != "fitted" and not (args.model and args.digest):
+        parser.error("--model and --digest are required unless --mode fitted")
 
     size = int(args.format.split("v")[0])
     jobs = [

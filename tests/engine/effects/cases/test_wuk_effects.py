@@ -458,6 +458,18 @@ def test_tree_slam_offers_only_the_modes_that_can_do_something() -> None:
 
 
 @pytest.mark.effect_flow
+def test_tree_slam_attack_not_offered_when_no_mode_can_do_something() -> None:
+    """Live 01/12 R4T1: no minion and no tree adjacent, the bot attacked with
+    Tree Slam anyway and the turn ended with nothing done."""
+    state = _wuk_at_origin("tree_slam").blue_minion("far", at=(3, 0, -3)).build()
+
+    run = run_card(state, "hero_wuk")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+
+    assert "ATTACK" not in [option.id for option in run.latest_request.options]
+
+
+@pytest.mark.effect_flow
 def test_tree_slam_mode2_removes_tree_then_attacks_in_range() -> None:
     state = _wuk_at_origin("tree_slam").blue_minion("victim", at=(2, 0, -2)).build()
     _add_tree(state, "tree_1", Hex(q=1, r=0, s=-1))  # adjacent to Wuk

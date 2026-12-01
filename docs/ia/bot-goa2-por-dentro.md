@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v27 · 01/12** — Rede com 2.103 partidas (g0 a g3): acerta 68,8% nas mesmas 140, e o erro da probabilidade caiu de 0,599 para 0,550. Mais partidas melhoram a nota de quem ganha; as jogadas seguem paradas.
 - **v26 · 01/12** — Achada a causa de a rede não aprender jogadas: na busca usada para gerar as partidas, a conta de material dá a mesma nota para todas as jogadas, então as visitas saem quase iguais. Mais simulações não resolvem: com 32, 64 ou 128 a jogada favorita fica sempre com ~50% das visitas, e explorar menos também não muda. Com 32 simulações, a geração joga o mesmo que a regra de bolso em 86% dos lances.
 - **v25 · 01/12** — Confronto híbrido: a rede de 982 partidas, avaliando o fim de cada simulação de 2 rodadas, empatou com o bot de hoje (31 de 60, 52%). É o primeiro resultado da rede que não perde: antes, o melhor era 27%. Ainda não é vitória, que pede 38 de 60.
 - **v24 · 30/11** — Toda partida de confronto agora vira replay, que dá para assistir lance a lance no visualizador do jogo (`/replay/<id>`). A página de acompanhamento tem um link "ver" em cada partida. O confronto da noite recomeçou às 20h11 já gravando.
@@ -139,6 +140,9 @@ A mesma rede maior (camadas 64/128), 4.000 passos na GPU, medida nas mesmas 140 
 |---|---|---|---|
 | 982 (g0+g1+g2) | 67,6% | 0,599 | 0,992 |
 | 491 (metade das mesmas) | 63,5% | 0,594 | 0,994 |
+| 2.103 (g0 a g3, 18 heróis; 6.000 passos) | **68,8%** | **0,550** | 0,992 |
+
+**01/12, terceiro ponto:** com 2.103 partidas (g0 a g3, a g3 já com 18 heróis) e 6.000 passos, conferida nas mesmas 140, a rede acerta 68,8%. O erro da probabilidade agora caiu de verdade (0,599 → 0,550), então mais partidas melhoram a nota de quem ganha. As jogadas continuam paradas (0,992), como o diagnóstico abaixo explica.
 
 **Leitura:** dobrar as partidas subiu o acerto em 4 pontos (63,5% → 67,6%), mas o erro da probabilidade ficou igual (0,594 × 0,599) e as jogadas não mudaram nada (0,994 × 0,992). Para a avaliação de quem ganha, o sinal é misto: mais partidas ajudam um pouco. Para as jogadas, não ajudam: a professora (32 simulações) é indecisa, então a melhora tem que vir de metas melhores, com mais simulações por lance, e não de mais partidas iguais.
 

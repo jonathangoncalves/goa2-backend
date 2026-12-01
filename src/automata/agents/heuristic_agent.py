@@ -637,9 +637,12 @@ class HeuristicAgent:
         if not opts:
             return "SKIP" if request.can_skip else None
 
-        if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN"):
-            # Equal targets (a hero and a minion score the same) break at random, not by list order.
-            best = max(opts, key=lambda o: (self.score_option(state, request, o), self._rng.random()))
+        if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER"):
+            # Equal targets (a hero and a minion score the same) and "choose one"
+            # modes break at random, not by list order.
+            best = max(
+                opts, key=lambda o: (self.score_option(state, request, o), self._rng.random())
+            )
         else:
             best = max(opts, key=lambda o: self.score_option(state, request, o))
         return selection_value(best)
@@ -663,7 +666,11 @@ class HeuristicAgent:
             return self._hex_score(state, option, self._acting_team(state, request))
 
         if rt == "SELECT_NUMBER":
-            # More (push/move/repeat) is usually better.
+            if "raw" in option.metadata:
+                # A labelled "choose one" mode: the number is just its position, not
+                # an amount, so no mode is preferred (ties break at random).
+                return 0.0
+            # An amount (push/move/repeat): more is usually better.
             return float(_as_int(selection_value(option)))
 
         if rt in ("DEFENSE_CARD", "SELECT_CARD_OR_PASS"):

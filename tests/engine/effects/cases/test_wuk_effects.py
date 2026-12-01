@@ -439,6 +439,25 @@ def test_tree_slam_mode1_attacks_adjacent_minion() -> None:
 
 
 @pytest.mark.effect_flow
+def test_tree_slam_offers_only_the_modes_that_can_do_something() -> None:
+    """Live 01/12: a bot picked mode 2 with no adjacent tree and lost the turn
+    next to a minion. A mode with nothing to target is not on offer."""
+    state = _wuk_at_origin("tree_slam").blue_minion("victim", at=(1, 0, -1)).build()
+
+    run = run_card(state, "hero_wuk")
+    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("ATTACK")
+    run.expect_input(InputRequestType.SELECT_NUMBER)
+
+    assert [option.id for option in run.latest_request.options] == ["1"]
+
+    _add_tree(state, "tree_1", Hex(q=0, r=1, s=-1))  # now mode 2 has a tree to remove
+    state.execution_stack[-1].pending_input = None
+    run.expect_input(InputRequestType.SELECT_NUMBER)
+
+    assert [option.id for option in run.latest_request.options] == ["1", "2"]
+
+
+@pytest.mark.effect_flow
 def test_tree_slam_mode2_removes_tree_then_attacks_in_range() -> None:
     state = _wuk_at_origin("tree_slam").blue_minion("victim", at=(2, 0, -2)).build()
     _add_tree(state, "tree_1", Hex(q=1, r=0, s=-1))  # adjacent to Wuk

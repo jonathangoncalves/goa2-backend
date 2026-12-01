@@ -30,6 +30,7 @@ from goa2.domain.models import (
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID, UnitID
 from goa2.engine.filters_base import FilterCondition
+from goa2.engine.probe import choice_does_something, probing
 from goa2.engine.steps.base import GameStep, StepResult
 
 logger = logging.getLogger(__name__)
@@ -404,13 +405,23 @@ class SelectStep(GameStep):
         # Apply labels to number options if provided
         options_for_request = valid_candidates
         if self.target_type == TargetType.NUMBER and self.number_labels:
+            offered = valid_candidates
+            if len(valid_candidates) > 1 and probing() <= 0:
+                # "Choose one" modes: a mode that would stop for want of a target
+                # before anything happens is not on offer, like an attack with no
+                # target (see goa2.engine.probe). Only the offer narrows: an answer
+                # is still checked against every mode, so old replays stay valid.
+                useful = [
+                    n for n in valid_candidates if choice_does_something(state, self, n, floor=0)
+                ]
+                offered = useful or valid_candidates
             options_for_request = [
                 InputOption(
                     id=str(n),
                     text=self.number_labels.get(n, str(n)),
                     metadata={"raw": n},
                 )
-                for n in valid_candidates
+                for n in offered
             ]
 
         return StepResult(

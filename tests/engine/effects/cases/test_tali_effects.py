@@ -798,7 +798,8 @@ def test_spirit_wolf_attacks_a_single_target_in_range_without_repeat() -> None:
     run = run_card(state, "hero_tali")
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("ATTACK")
     run.expect_input(InputRequestType.SELECT_NUMBER)
-    assert _option_set(run) == {1, 2}
+    # Mode 2 (a hero adjacent to Tali) has nothing to target here: not offered.
+    assert _option_set(run) == {1}
     run.choose(1)
     run.expect_input(InputRequestType.SELECT_UNIT).choose("target")
     run.finish()  # no second SELECT_UNIT / repeat prompt

@@ -62,19 +62,22 @@ def choice_does_something(
     selection: Any,
     *,
     worth_asking: Callable[[InputRequest], bool] | None = None,
+    floor: int | None = None,
 ) -> bool:
     """Answer ``step`` with ``selection`` on a copy of ``state`` and run on.
 
     False only when the answer leads to an aborted action (a mandatory choice
     with no candidate) before any further decision and without any event.
     ``worth_asking`` decides whether the next decision counts (default: any
-    does); one it rejects counts as nothing to pick.
+    does); one it rejects counts as nothing to pick. By default only the steps
+    the answer pushes are run; ``floor=0`` also runs the steps already waiting
+    on the stack below it (a "choose one" whose modes are queued after it).
     """
     trial_state = clone_state(state)
     trial = step.model_copy(deep=True)
     trial.pending_input = {"selection": selection}
     stack = trial_state.execution_stack
-    base = len(stack)
+    base = len(stack) if floor is None else floor
     context = trial_state.execution_context
     with _nested():
         result = trial.resolve(trial_state, context)

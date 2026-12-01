@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v29 · 01/12** — Corrigido um erro claro: nas cartas de "escolha um" (65 escolhas, 25 heróis), o bot pegava sempre a última opção, mesmo quando ela não fazia nada. O motor agora não oferece a opção sem alvo, e a regra de bolso não prefere nenhuma. A geração das duas máquinas e o servidor já rodam a versão corrigida (`2e5a2da`). Tarefas extras (estilo KataGo) prontas, em teste.
 - **v28 · 01/12** — Decidido: gerar com 8 simulações por lance em vez de 32. A g4 sai 2,7× mais rápida, com partidas praticamente iguais e mais curtas (~10 rodadas em vez de 13). Plano a seguir, tirado do KataGo e do Gumbel AlphaZero: tarefas extras para a rede e meta de jogadas a partir das notas das jogadas.
 - **v27 · 01/12** — Rede com 2.103 partidas (g0 a g3): acerta 68,8% nas mesmas 140, e o erro da probabilidade caiu de 0,599 para 0,550. Mais partidas melhoram a nota de quem ganha; as jogadas seguem paradas.
 - **v26 · 01/12** — Achada a causa de a rede não aprender jogadas: na busca usada para gerar as partidas, a conta de material dá a mesma nota para todas as jogadas, então as visitas saem quase iguais. Mais simulações não resolvem: com 32, 64 ou 128 a jogada favorita fica sempre com ~50% das visitas, e explorar menos também não muda. Com 32 simulações, a geração joga o mesmo que a regra de bolso em 86% dos lances.
@@ -202,6 +203,16 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 - **Gumbel AlphaZero** ([ICLR 2022](https://iclr.cc/virtual/2022/spotlight/6419)): com poucas simulações, a contagem de visitas não serve de meta. Monta-se a meta a partir da nota estimada de cada jogada, e funciona com pouquíssimas simulações. Combina com a medição de 01/12: nas simulações de 2 rodadas com a rede no fim, as notas separam as jogadas, mas as visitas não.
 
 **Ordem:** (1) geração com 8 simulações, feita; (2) tarefas extras no treino; (3) meta de jogadas a partir das notas, com a busca cara (2 rodadas e a rede no fim) só numa fração dos lances.
+
+### Sexta partida (Brogan) e o erro do "escolha um", 01/12
+
+Partida `4d817e4bae3c`: você (Brogan), Wuk e Gydion contra Swift, Min e Tigerclaw. Encerrada na R5T2 porque os bots erravam demais. O azul morreu 6 vezes e o vermelho nenhuma.
+
+- **Defesa: sem erro.** Nas 6 vezes em que um bot passou, nenhuma carta segurava o golpe, e nas outras ele usou a carta com menos sobra.
+- **"Escolha um":** o Tree Slam do Wuk (R2T1, R4T1), o Reload! do Swift (R2T4, R3T4) e o Trample do Wuk (R3T4) sempre caíam na última opção. A regra de bolso lia qualquer número como "quanto mais, melhor", e a opção escolhida não fazia nada. Como as simulações usam a mesma regra, atacar com o Tree Slam também parecia inútil para a busca. Por isso, em R3T1 e R5T2 a regra de bolso queria atacar o lacaio e a busca trocou por andar. Correção (`2e5a2da`): o motor não oferece a opção de "escolha um" que não teria alvo (o ensaio agora desce pelos passos já empilhados) e a regra de bolso não prefere nenhuma opção. 65 escolhas desse tipo, em 25 heróis.
+- **Ficar parado:** em 3 turnos, um bot usou HOLD quando podia se posicionar (Wuk R1T2, Swift R2T2, Gydion R3T2). Em 1 turno, o Min "andou" para a mesma casa podendo atacar (R2T3). A causa ainda não foi achada.
+- **Noção de perigo:** Swift e Tigerclaw terminavam o turno ao alcance do Brogan e do Gydion só com cartas de defesa fracas (até 3, contra ataques de 5 a 7). Não é erro de regra: a regra de bolso não mede o dano que o inimigo pode causar na próxima vez, e a busca não enxerga. É o tipo de coisa que a nota da rede tem que aprender, e a tarefa extra "vidas na próxima rodada" mira justamente isso.
+- **Menor:** com o Mystic Saplings, o Wuk às vezes remove a árvore que acabou de plantar.
 
 **Noite de 30/11, automática (`runs/scripts/night_arena.sh`):** às 19h30, a rede com mais acerto enfrenta o bot de hoje no modo híbrido: 3v3, 10 s por lance para os dois lados, 30 pares com lados trocados, 14 núcleos. A geração deste PC para durante o confronto e volta depois com 15 núcleos, caindo para 13 às 8h25. O Mac gera a noite toda.
 

@@ -316,3 +316,24 @@ def test_cast_spell_menu_offers_no_fast_travel_without_a_safe_zone() -> None:
     offered = {option.id for option in run.latest_request.options}
     assert "MOVEMENT" in offered
     assert "FAST_TRAVEL" not in offered
+
+
+@pytest.mark.effect_flow
+def test_cast_spell_menu_still_accepts_a_recorded_fast_travel_answer() -> None:
+    """Only the offer narrows: games recorded before the fix (a2ba34c5f9d7)
+    answered FAST_TRAVEL there and must still replay."""
+    state = _state("cantrip")
+    _prepare(state, "shocking_grasp", "magic_missile", "expeditious_retreat")
+    run = run_card(state, "hero_gydion")
+    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
+    run.expect_input(InputRequestType.SELECT_CARD).choose("expeditious_retreat")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+
+    state.execution_stack[-1].pending_input = {"selection": "FAST_TRAVEL"}
+    result = process_stack(state)
+
+    assert (
+        result.input_request is None
+        or result.input_request.request_type != InputRequestType.CHOOSE_ACTION
+    )
+    assert state.get_position("hero_gydion") is not None

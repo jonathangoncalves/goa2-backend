@@ -2057,8 +2057,9 @@ class PerformCardActionStep(GameStep):
             if not val_res.allowed:
                 return False
             # As in the card's own menu: no fast travel with nowhere safe to go
-            # (it used to end the turn without moving).
-            if act_type == ActionType.FAST_TRAVEL:
+            # (it used to end the turn without moving). Only the offer narrows:
+            # an answer is still accepted, so earlier games still replay.
+            if act_type == ActionType.FAST_TRAVEL and not self.pending_input:
                 return _fast_travel_has_safe_zone(state, performer_id)
             return True
 

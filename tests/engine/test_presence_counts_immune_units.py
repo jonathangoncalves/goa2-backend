@@ -133,3 +133,71 @@ def test_the_immune_enemy_still_cannot_be_targeted(dash_state):
     assert dash_state.get_position("brogan") == Hex(q=2, r=0, s=-2)
     # No legal attack target: the only adjacent enemy is immune.
     assert req is None or "m_heavy" not in req.get("candidates", [])
+
+
+# --- Fork ruling (ludoroo-ai, 02/12/2026), from CHARGE_ANCHOR_IS_TARGETABLE on:
+# the charge moves next to an enemy unit to target it, so an immune one does
+# not count. Games created earlier keep the audit §1.4 behavior above.
+
+
+def _dash_destinations(state):
+    from goa2.domain.models import ActionType
+
+    state.execution_context["current_action_type"] = ActionType.ATTACK  # set by the card menu
+    effect = CardEffectRegistry.get("mad_dash")
+    brogan = state.get_hero("brogan")
+    push_steps(state, effect.get_steps(state, brogan, brogan.current_turn_card))
+    req = process_stack(state).input_request
+    return req["valid_options"] if req is not None and req["type"] == "SELECT_HEX" else []
+
+
+def test_charge_cannot_land_next_to_an_immune_heavy(dash_state):
+    from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
+
+    dash_state.rules_version = CHARGE_ANCHOR_IS_TARGETABLE
+
+    assert _dash_destinations(dash_state) == []  # no anchor: no move, no attack
+
+
+def test_charge_lands_next_to_the_heavy_once_it_is_unsupported(dash_state):
+    from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
+
+    dash_state.rules_version = CHARGE_ANCHOR_IS_TARGETABLE
+    dash_state.remove_entity("m_supp")
+
+    assert Hex(q=2, r=0, s=-2).model_dump() in _dash_destinations(dash_state)
+
+
+def test_charge_cannot_land_next_to_a_hero_immune_to_attacks(dash_state):
+    """Tigerclaw after Blend Into Shadows: immune to enemy attack actions."""
+    from goa2.domain.models.effect import (
+        ActiveEffect,
+        AffectsFilter,
+        DurationType,
+        EffectScope,
+        EffectType,
+        Shape,
+    )
+    from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
+
+    dash_state.rules_version = CHARGE_ANCHOR_IS_TARGETABLE
+    dash_state.remove_entity("m_heavy")
+    dash_state.remove_entity("m_supp")
+    tiger = Hero(id="tiger", name="Tigerclaw", team=TeamColor.BLUE, deck=[], level=1)
+    dash_state.teams[TeamColor.BLUE].heroes.append(tiger)
+    dash_state.place_entity("tiger", Hex(q=3, r=0, s=-3))
+    assert Hex(q=2, r=0, s=-2).model_dump() in _dash_destinations(dash_state.model_copy(deep=True))
+
+    dash_state.active_effects.append(
+        ActiveEffect(
+            id="blend",
+            source_id="tiger",
+            effect_type=EffectType.ATTACK_IMMUNITY,
+            scope=EffectScope(shape=Shape.POINT, origin_id="tiger", affects=AffectsFilter.SELF),
+            duration=DurationType.THIS_TURN,
+            created_at_turn=dash_state.turn,
+            created_at_round=dash_state.round,
+            is_active=True,
+        )
+    )
+    assert _dash_destinations(dash_state) == []

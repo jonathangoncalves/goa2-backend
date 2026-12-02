@@ -16,5 +16,8 @@ ROLLING_STONE_SKIPS_DENIED_SPACES = 9  # Rolling Stone's budget skips spaces tha
 
 SHARED_ACTION_LIFECYCLE = 10  # forced moves and hand-built repeats are full actions
 TOKENS_BLOCK_HERO_RESPAWN = 11  # a token blocks hero respawn; only minions clear it
+# Fork ruling (ludoroo-ai, 02/12/2026), against upstream audit §1.4: Brogan's
+# charges move next to an enemy unit to target it, so an immune one is no anchor.
+CHARGE_ANCHOR_IS_TARGETABLE = 12
 
-CURRENT_RULES_VERSION = TOKENS_BLOCK_HERO_RESPAWN
+CURRENT_RULES_VERSION = CHARGE_ANCHOR_IS_TARGETABLE

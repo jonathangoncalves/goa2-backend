@@ -133,3 +133,31 @@ class CountMatchFilter(FilterCondition):
         if count < self.min_count:
             return False
         return not (self.max_count is not None and count > self.max_count)
+
+
+def charge_anchor_filter(state: GameState, *, heroes_only: bool = False) -> FilterCondition:
+    """Hex filter for "move to a space adjacent to an enemy unit/hero" when the
+    card then acts on that unit (Brogan's charges, Garrus's dash, Cutter's
+    brace charges): from CHARGE_ANCHOR_IS_TARGETABLE on, only an enemy the
+    action can affect counts, so it depends on the immunity: a supported heavy
+    or a hero immune to all enemy actions never, a hero immune to attacks only
+    during an attack. Earlier games count any enemy (upstream audit §1.4)."""
+    from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
+    from goa2.engine.filters_hex import RangeFilter
+    from goa2.engine.filters_units import (
+        AdjacencyFilter,
+        ImmunityFilter,
+        TeamFilter,
+        UnitTypeFilter,
+    )
+
+    if state.rules_version < CHARGE_ANCHOR_IS_TARGETABLE:
+        return AdjacencyFilter(target_tags=["ENEMY", "HERO"] if heroes_only else ["ENEMY"])
+    sub_filters: list[FilterCondition] = [
+        RangeFilter(max_range=1, origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY),
+        TeamFilter(relation="ENEMY"),
+        ImmunityFilter(),
+    ]
+    if heroes_only:
+        sub_filters.append(UnitTypeFilter(unit_type="HERO"))
+    return CountMatchFilter(sub_filters=sub_filters)

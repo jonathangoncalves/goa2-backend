@@ -18,10 +18,9 @@ from goa2.domain.models.enums import (
     CardContainerType,
     DisplacementType,
 )
-from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
 from goa2.engine.effects import CardEffect, register_effect
 from goa2.engine.filters_cards import PlayedCardFilter
-from goa2.engine.filters_composite import CountMatchFilter, OrFilter
+from goa2.engine.filters_composite import OrFilter, charge_anchor_filter
 from goa2.engine.filters_geometry import (
     InStraightLineFilter,
     StraightLinePathFilter,
@@ -31,8 +30,6 @@ from goa2.engine.filters_hex import (
     RangeFilter,
 )
 from goa2.engine.filters_units import (
-    AdjacencyFilter,
-    ImmunityFilter,
     TeamFilter,
     UnitTypeFilter,
 )
@@ -58,7 +55,6 @@ if TYPE_CHECKING:
     from goa2.domain.models import Card, Hero
     from goa2.domain.state import GameState
     from goa2.engine.effects import PassiveConfig
-    from goa2.engine.filters_base import FilterCondition
     from goa2.engine.stats import CardStats
 
 
@@ -351,22 +347,6 @@ class CounterattackEffect(CardEffect):
         ]
 
 
-def _charge_anchor(state: GameState) -> FilterCondition:
-    """ "a space adjacent to an enemy unit, then target that unit": the unit must
-    be one the attack can target, so an immune one does not count (heavy minion
-    with support, Tigerclaw after Blend Into Shadows). Games created before
-    CHARGE_ANCHOR_IS_TARGETABLE keep counting it (upstream audit §1.4)."""
-    if state.rules_version < CHARGE_ANCHOR_IS_TARGETABLE:
-        return AdjacencyFilter(target_tags=["ENEMY"])
-    return CountMatchFilter(
-        sub_filters=[
-            RangeFilter(max_range=1, origin_hex_key=CountMatchFilter.ORIGIN_HEX_KEY),
-            TeamFilter(relation="ENEMY"),
-            ImmunityFilter(),
-        ]
-    )
-
-
 # =============================================================================
 # TIER I - RED: Mad Dash
 # =============================================================================
@@ -391,7 +371,7 @@ class MadDashEffect(CardEffect):
                 filters=[
                     RangeFilter(min_range=2, max_range=2),
                     InStraightLineFilter(origin_id=hero.id),
-                    _charge_anchor(state),
+                    charge_anchor_filter(state),
                     ObstacleFilter(is_obstacle=False),
                     StraightLinePathFilter(origin_id=hero.id),
                 ],
@@ -429,7 +409,7 @@ class BullrushEffect(CardEffect):
                 filters=[
                     RangeFilter(min_range=2, max_range=3),
                     InStraightLineFilter(origin_id=hero.id),
-                    _charge_anchor(state),
+                    charge_anchor_filter(state),
                     ObstacleFilter(is_obstacle=False),
                     StraightLinePathFilter(origin_id=hero.id),
                 ],
@@ -467,7 +447,7 @@ class FuriousChargeEffect(CardEffect):
                 filters=[
                     RangeFilter(min_range=2, max_range=4),
                     InStraightLineFilter(origin_id=hero.id),
-                    _charge_anchor(state),
+                    charge_anchor_filter(state),
                     ObstacleFilter(is_obstacle=False),
                     StraightLinePathFilter(origin_id=hero.id),
                 ],

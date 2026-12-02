@@ -11,6 +11,7 @@ from goa2.domain.models import (
 from goa2.domain.models.effect import AffectsFilter, EffectScope, Shape
 from goa2.domain.models.enums import CardContainerType, PassiveTrigger
 from goa2.engine.effects import CardEffect, PassiveConfig, register_effect
+from goa2.engine.filters_composite import charge_anchor_filter
 from goa2.engine.filters_geometry import RelativeDistanceFilter
 from goa2.engine.filters_hex import (
     MovementPathFilter,
@@ -18,7 +19,6 @@ from goa2.engine.filters_hex import (
     RangeFilter,
 )
 from goa2.engine.filters_units import (
-    AdjacencyFilter,
     AdjacencyToContextFilter,
     TeamFilter,
     UnitTypeFilter,
@@ -182,7 +182,7 @@ class _DashPushEffect(CardEffect):
                 filters=[
                     RangeFilter(max_range=self.dash_distance),
                     MovementPathFilter(range_val=self.dash_distance),
-                    AdjacencyFilter(target_tags=["ENEMY", "HERO"]),
+                    charge_anchor_filter(state, heroes_only=True),
                     ObstacleFilter(is_obstacle=False),
                 ],
                 is_mandatory=False,

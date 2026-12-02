@@ -1149,3 +1149,59 @@ def test_legend_ignores_empty_previous_slot() -> None:
         is False
     )
     assert effect.get_passive_steps(state, hero, ult, PassiveTrigger.AFTER_PRIMARY_ACTION, {}) == []
+
+
+def _immunity(state, hero_id: str, kind) -> None:
+    from goa2.domain.models.effect import (
+        ActiveEffect,
+        AffectsFilter,
+        DurationType,
+        EffectScope,
+        Shape,
+    )
+
+    state.active_effects.append(
+        ActiveEffect(
+            id=f"immune_{hero_id}",
+            source_id=hero_id,
+            effect_type=kind,
+            scope=EffectScope(shape=Shape.POINT, origin_id=hero_id, affects=AffectsFilter.SELF),
+            duration=DurationType.THIS_ROUND,
+            created_at_turn=state.turn,
+            created_at_round=state.round,
+            is_active=True,
+        )
+    )
+
+
+@pytest.mark.effect_flow
+@pytest.mark.parametrize(
+    ("immunity", "lands"), [("ATTACK_IMMUNITY", True), ("IMMUNITY_ENEMY_ACTIONS", False)]
+)
+def test_brace_charge_anchor_depends_on_the_immunity(immunity, lands) -> None:
+    """Fork ruling 02/12 (rules v12): the hero next to the landing space must be
+    one "that hero discards" can reach. Brace charges are skills, so immunity to
+    attacks does not stop them; immunity to every enemy action does."""
+    from goa2.domain.models.effect import EffectType
+    from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
+
+    state = (
+        EffectScenarioBuilder()
+        .with_hexes(_hex_disk(6))
+        .red_hero("hero_cutter", at=(0, 0, 0), current_card=hero_card("Cutter", "brace_for_impact"))
+        .blue_hero("blue_hero", at=(4, 0, -4))
+        .with_actor("hero_cutter")
+        .build()
+    )
+    state.rules_version = CHARGE_ANCHOR_IS_TARGETABLE
+    _give_hand(state, "blue_hero")
+    _immunity(state, "blue_hero", EffectType[immunity])
+
+    run = run_card(state, "hero_cutter")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+    if lands:
+        run.choose("SKILL").expect_input(InputRequestType.SELECT_HEX)
+        assert (3, 0, -3) in _hex_options(run)
+    else:  # nowhere to land: the skill is not even offered
+        assert "SKILL" not in _option_set(run)
+        assert _pos(state, "hero_cutter") == (0, 0, 0)

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from goa2.domain.models import TargetType
 from goa2.domain.models.enums import PassiveTrigger
 from goa2.engine.effects import CardEffect, PassiveConfig, register_effect
-from goa2.engine.filters_composite import CountMatchFilter
+from goa2.engine.filters_composite import CountMatchFilter, charge_anchor_filter
 from goa2.engine.filters_geometry import (
     ClearLineOfSightFilter,
     InStraightLineFilter,
@@ -31,7 +31,6 @@ from goa2.engine.filters_geometry import (
 )
 from goa2.engine.filters_hex import MovementPathFilter, ObstacleFilter, RangeFilter
 from goa2.engine.filters_units import (
-    AdjacencyFilter,
     ExcludeIdentityFilter,
     TeamFilter,
     UnitTypeFilter,
@@ -337,7 +336,7 @@ class _BraceChargeEffect(CardEffect):
     ) -> list[GameStep]:
         return [
             # Mandatory straight-line move (ignoring obstacles) onto an empty hex
-            # adjacent to an enemy hero (immune ones count — audit §1.4).
+            # adjacent to an enemy hero it can affect (charge_anchor_filter).
             SelectStep(
                 target_type=TargetType.HEX,
                 prompt="Charge in a straight line to a space adjacent to an enemy hero",
@@ -348,7 +347,7 @@ class _BraceChargeEffect(CardEffect):
                     InStraightLineFilter(origin_id=str(hero.id)),
                     StraightLinePathFilter(origin_id=str(hero.id), pass_through_obstacles=True),
                     ObstacleFilter(is_obstacle=False),
-                    AdjacencyFilter(target_tags=["ENEMY", "HERO"]),
+                    charge_anchor_filter(state, heroes_only=True),
                 ],
             ),
             MoveUnitStep(

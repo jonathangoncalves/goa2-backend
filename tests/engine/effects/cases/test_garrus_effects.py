@@ -145,3 +145,60 @@ def test_form_up_repeat_prompts_for_a_new_unit() -> None:
     run.choose("ally_a").expect_input(InputRequestType.SELECT_HEX)
     run.choose({"q": 1, "r": 0, "s": -1}).expect_input(InputRequestType.SELECT_OPTION)
     run.choose("YES").expect_input(InputRequestType.SELECT_UNIT)
+
+
+@pytest.mark.parametrize("attack_immune", [False, True])
+def test_dash_after_the_attack_needs_a_hero_it_can_push(attack_immune) -> None:
+    """Fork ruling 02/12 (rules v12): Blunt Force's dash lands next to an enemy
+    hero to push it, still within the attack action, so a hero immune to attacks
+    (Tigerclaw after Blend Into Shadows) is no destination."""
+    from goa2.domain.models.effect import (
+        ActiveEffect,
+        AffectsFilter,
+        DurationType,
+        EffectScope,
+        EffectType,
+        Shape,
+    )
+    from goa2.domain.rules_version import CHARGE_ANCHOR_IS_TARGETABLE
+
+    from ..runner import run_card
+
+    disk = [(q, r, -q - r) for q in range(-4, 5) for r in range(-4, 5) if abs(q + r) <= 4]
+    state = (
+        EffectScenarioBuilder()
+        .with_hexes(disk)
+        .red_hero("hero_garrus", at=(0, 0, 0), current_card=hero_card("Garrus", "blunt_force"))
+        .blue_minion("blue_minion", at=(-1, 0, 1))
+        .blue_hero("blue_hero", at=(2, 0, -2))
+        .with_actor("hero_garrus")
+        .build()
+    )
+    state.rules_version = CHARGE_ANCHOR_IS_TARGETABLE
+    if attack_immune:
+        state.active_effects.append(
+            ActiveEffect(
+                id="blend",
+                source_id="blue_hero",
+                effect_type=EffectType.ATTACK_IMMUNITY,
+                scope=EffectScope(
+                    shape=Shape.POINT, origin_id="blue_hero", affects=AffectsFilter.SELF
+                ),
+                duration=DurationType.THIS_ROUND,
+                created_at_turn=state.turn,
+                created_at_round=state.round,
+                is_active=True,
+            )
+        )
+
+    run = run_card(state, "hero_garrus")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+    run.choose("ATTACK").expect_input(InputRequestType.SELECT_UNIT)
+    run.choose("blue_minion")
+    request = process_stack(state).input_request
+    dash_offered = (
+        request is not None
+        and request.request_type == InputRequestType.SELECT_HEX
+        and any(getattr(o, "id", None) == "hex_1_0_-1" for o in request.options)
+    )
+    assert dash_offered is not attack_immune

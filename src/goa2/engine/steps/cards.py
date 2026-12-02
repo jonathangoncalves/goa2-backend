@@ -1870,24 +1870,33 @@ class PerformPrimaryActionStep(GameStep):
                 )
             if choice != action_type.name:
                 self.pending_input = None
+                options = [
+                    {
+                        "id": action_type.name,
+                        "type": action_type,
+                        "text": f"Primary: {action_type.name}",
+                    },
+                    {
+                        "id": replacement.name,
+                        "type": replacement,
+                        "text": f"Replacement: {replacement.name}",
+                    },
+                ]
+                if (
+                    action_type == ActionType.ATTACK
+                    and probing() <= 0
+                    and not choice_does_something(state, self, action_type.name)
+                ):
+                    # Rules: no attack with no target to pick (see goa2.engine.probe).
+                    # Only the offer narrows: a recorded ATTACK answer still runs.
+                    options = options[1:]
                 return StepResult(
                     requires_input=True,
                     input_request=create_input_request(
                         request_type=InputRequestType.CHOOSE_ACTION,
                         player_id=str(actor_id),
                         prompt=f"Choose an action to perform on {card.name}",
-                        options=[
-                            {
-                                "id": action_type.name,
-                                "type": action_type,
-                                "text": f"Primary: {action_type.name}",
-                            },
-                            {
-                                "id": replacement.name,
-                                "type": replacement,
-                                "text": f"Replacement: {replacement.name}",
-                            },
-                        ],
+                        options=options,
                     ),
                 )
 
@@ -2152,7 +2161,7 @@ class PerformCardActionStep(GameStep):
                     "   [PERFORM ANY] Rejected invalid action %r; re-requesting.", choice_id
                 )
                 self.pending_input = None
-                return request_action()
+                return self.resolve(state, context)  # the same narrowed offer as before
 
             act_type = cast(ActionType, selected_opt["type"])
             val = cast(int, selected_opt["value"])

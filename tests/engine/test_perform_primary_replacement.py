@@ -93,6 +93,7 @@ def test_no_choice_when_fast_travel_is_illegal() -> None:
 def test_attack_primary_offers_clear_and_clears_instead() -> None:
     state = _state_with_discarded("rip")
     _place_token(state, "ice_1", Hex(q=1, r=0, s=-1))
+    _add_enemy(state, "enemy", Hex(q=0, r=1, s=-1))
     run = _perform(state).expect_input(InputRequestType.CHOOSE_ACTION)
     assert _option_ids(run) == ["ATTACK", "CLEAR"]
 
@@ -101,6 +102,24 @@ def test_attack_primary_offers_clear_and_clears_instead() -> None:
 
     assert "ice_1" not in state.entity_locations
     assert not _enraged(state)
+
+
+def test_attack_with_no_target_offers_only_clear() -> None:
+    # Swift's Reload! copied a straight-line shot with nothing to hit, yet the
+    # attack stayed on offer next to Clear and did nothing (463973bfcabd, R3T2).
+    state = _state_with_discarded("rip")
+    _place_token(state, "ice_1", Hex(q=1, r=0, s=-1))
+    run = _perform(state).expect_input(InputRequestType.CHOOSE_ACTION)
+    assert _option_ids(run) == ["CLEAR"]
+
+
+def test_a_recorded_attack_answer_without_target_still_runs() -> None:
+    # Only the offer narrows: games recorded before the fix replay unchanged.
+    state = _state_with_discarded("rip")
+    _place_token(state, "ice_1", Hex(q=1, r=0, s=-1))
+    run = _perform(state).expect_input(InputRequestType.CHOOSE_ACTION)
+    run.choose("ATTACK").finish()
+    assert "ice_1" in state.entity_locations
 
 
 def test_no_clear_choice_without_an_adjacent_token() -> None:

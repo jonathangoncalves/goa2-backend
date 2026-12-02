@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v33 · 02/12** — A nota com pesos tirados das partidas empatou com o bot de hoje: 30 de 60. Ela volta à wave depois de levar push (1,1 casa contra 1,95), mas não ganha mais; fica tudo como está. Gabarito de jogadas pronto: em 1 de cada 4 decisões com 2 a 8 opções, a busca cara dá nota a cada opção, e o gabarito sai dessas notas. Medido testando cada posição duas vezes: com sorteios separados por opção, a melhor jogada se repete em 43% das vezes (acaso 34%). Com as opções testadas nos mesmos sorteios, se repete em 59% (acaso 35%). A geração g5p, com o gabarito pareado, roda aqui (13 núcleos) e no Mac (10).
 - **v32 · 01/12** — Caso curioso da quinta partida: na R3T2 o Tigerclaw envenenou o próprio aliado Gydion. A carta diz "um herói no alcance", e só os dois aliados estavam ao alcance. Decisão do Jonathan: não interferir, porque a jogada é legal e tem usos. A página ganhou gráficos de evolução: partidas, acerto da rede e confrontos.
 - **v31 · 01/12** — Tarefas extras testadas: a rede treinada também para prever o que muda até a próxima rodada (vidas, moedas, lacaios e zona da wave) acerta quem ganha em 70,3% das mesmas 140 partidas, contra 68,8% sem elas, e o erro da probabilidade cai de 0,550 para 0,540. O ganho é pequeno, mas veio de graça: a cabeça extra só existe no treino. Decidido: as tarefas extras ficam ligadas por padrão.
 - **v30 · 01/12** — Na sétima partida, os bots esqueceram a wave: no round 4 ela estava a um push da base vermelha e os seis heróis brigavam no meio, a 3–8 casas dela. A causa: a nota do bot de hoje conta vidas, ouro e lacaios, mas não onde a wave está. Medido nas partidas de treino: uma zona de wave vale ~1,8 vida, um lacaio ~0,4. Com esses pesos, a nota acerta 70,2% em vez de 65,6%. Teste desta noite: nota nova contra o bot de hoje, 60 partidas. Isso revê a decisão de 30/11 de não pôr a lane na nota, com uma diferença: o peso agora sai das partidas, não é escolhido por nós. A troca só acontece se o teste ganhar e o Jonathan concordar. Corrigidos mais 4 turnos perdidos no "escolha um" (Tree Slam do Wuk): quando nenhuma opção tem alvo, o ataque nem é oferecido. O vermelho ganhou a partida na R7, por eliminação.
@@ -206,6 +207,28 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 - **Gumbel AlphaZero** ([ICLR 2022](https://iclr.cc/virtual/2022/spotlight/6419)): com poucas simulações, a contagem de visitas não serve de meta. Monta-se a meta a partir da nota estimada de cada jogada, e funciona com pouquíssimas simulações. Combina com a medição de 01/12: nas simulações de 2 rodadas com a rede no fim, as notas separam as jogadas, mas as visitas não.
 
 **Ordem:** (1) geração com 8 simulações, feita; (2) tarefas extras no treino, feita (v31); (3) meta de jogadas a partir das notas, com a busca cara (2 rodadas e a rede no fim) só numa fração dos lances.
+
+### Gabarito de jogadas a partir das notas, madrugada de 02/12
+
+**O problema (v26):** na geração, a busca barata dá a mesma nota de material a todas as jogadas, então as visitas saem quase iguais. A rede recebe um gabarito plano e não aprende jogadas: fica em 0,99, com chute de 1,01 e melhor possível de 0,94.
+
+**O que foi feito (`d6b04b3`, `0827c00`), a ideia do Gumbel AlphaZero simplificada:** a jogada que vai para a partida continua vindo da busca barata. Em uma fração das decisões com 2 a 8 opções (`--teacher-fraction`), uma busca cara dá nota a cada opção. Essa busca é a de hoje: simulação de 2 rodadas pela regra de bolso, com a rede all-g3-aux avaliando onde a simulação para (`HybridLeaf`, agora em `automata.search.learned`). Cada opção recebe o mesmo número de simulações (`--teacher-sims`). O gabarito é softmax(β × chance de vitória) (`--teacher-beta`). Só essas decisões viram linha de jogada; as linhas de valor seguem como antes. Para treinar, `train_gen1_npz --policy-teacher-only` usa só essas linhas para as jogadas e todas as partidas para o valor. Código em `automata/training/move_value_teacher.py`.
+
+**As notas são confiáveis?** Cada posição das partidas da arena foi avaliada duas vezes, de forma independente, com 4 simulações por opção:
+
+| Medida | Sorteios separados por opção (432 decisões) | Mesmos sorteios para todas as opções (125) |
+|---|---|---|
+| A melhor jogada se repete | 43% (acaso 34%) | **59%** (acaso 35%) |
+| Correlação da ordem das jogadas | 0,12 | **0,26** |
+| β que melhor prevê a outra rodada | ~2 | ~5 |
+
+Sem pareamento, o ruído de cada simulação de 2 rodadas (cartas escondidas sorteadas, escolhas da regra de bolso) é maior que a diferença real entre as jogadas. Com 8 simulações por opção melhorou pouco, numa amostra pequena (31 decisões). Com **números aleatórios comuns** (`--teacher-paired`), a simulação j de todas as opções parte das mesmas cartas sorteadas e das mesmas sementes. A sorte compartilhada se cancela, e o sinal fica cerca de 2,7 vezes maior pelo mesmo custo. Uma busca cara leva ~15 s por decisão.
+
+**Ruído que sobra:** nas decisões em que as jogadas valem quase o mesmo, o gabarito fica perto do plano. Isso é correto: a rede aprende a média, e o ruído sem viés se cancela ao longo de milhares de exemplos. Nas decisões que importam, a diferença aparece.
+
+**Geração g5p (desde 02h34):** este PC com 13 núcleos (seeds 5000+, `runs/gen1/g5p-linux.log`) e o Mac com 10 (seeds 500000+, `~/goa2-selfplay/mac-g5p.log`, trazidas por `pull_mac_games.sh g5p`). Configuração: `--teacher-fraction 0.25 --teacher-sims 4 --teacher-beta 5 --teacher-paired`, rede all-g3-aux. No teste com 10% das decisões, uma partida 3v3 levou 20 min (normal: 4–6) e deu 64 linhas de gabarito. A jogada favorita levou em média 57% do peso, contra 33% de uma divisão igual; no gabarito antigo, 32% contra 31%. A g4 fechou com 3.547 partidas.
+
+**Confronto da nota ajustada (noite de 01/12):** 30 de 60 (faixa de 38% a 62%), empate. Medido como na v30: depois de levar push, os heróis com a nota nova ficaram a 1,1 casa da wave, contra 1,95 do bot de hoje. Heróis mataram 12 lacaios contra 10. Ela muda o comportamento no sentido esperado, mas não ganha mais partidas. Pela decisão de 30/11, a nota fica como está.
 
 ### Tarefas extras no treino, 01/12
 

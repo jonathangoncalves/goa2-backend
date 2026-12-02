@@ -95,10 +95,17 @@ def _aux_targets(game_dir: Path) -> tuple[np.ndarray, ...]:
     return tuple(np.split(out, np.cumsum(sizes)[:-1]))
 
 
-def _chunks(games: list[NpzGame]) -> list[_Chunk]:
+def _chunks(games: list[NpzGame], *, policy_teacher_only: bool = False) -> list[_Chunk]:
     out: list[_Chunk] = []
     for game in games:
-        for head in ("policy", "value"):
+        # Visit targets from the cheap search are nearly flat (docs v26): with
+        # policy_teacher_only, only move-value targets train the policy head.
+        heads = (
+            ("value",)
+            if policy_teacher_only and "teacher" not in game.meta
+            else ("policy", "value")
+        )
+        for head in heads:
             out.extend(
                 (head, game.directory / f"{head}-{index:05d}.npz")
                 for index in range(int(game.meta[f"{head}_chunks"]))
@@ -223,6 +230,11 @@ def main() -> None:
         " On by default since all-g3-aux-model: 70.3%%/0.540 vs 68.8%%/0.550 without",
     )
     parser.add_argument(
+        "--policy-teacher-only",
+        action="store_true",
+        help="train the policy only on games with move-value targets (--teacher-model); all games train the value",
+    )
+    parser.add_argument(
         "--split",
         type=Path,
         help="split.json of an earlier run: train on its games, measure on its held out",
@@ -287,9 +299,9 @@ def main() -> None:
     }
     train = train[:: args.train_every]
     winners = {game.directory: str(game.meta["winner"]) for game in (*train, *held_out)}
-    train_chunks = _chunks(train)
+    train_chunks = _chunks(train, policy_teacher_only=args.policy_teacher_only)
     rng = random.Random(args.seed)
-    eval_chunks = _chunks(held_out)
+    eval_chunks = _chunks(held_out, policy_teacher_only=args.policy_teacher_only)
     rng.shuffle(eval_chunks)
     eval_chunks = eval_chunks[: args.eval_chunks]
     print(

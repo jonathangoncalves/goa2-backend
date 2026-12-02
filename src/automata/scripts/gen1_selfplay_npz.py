@@ -10,6 +10,11 @@ land in ``<out>/train/`` and ``<out>/validation/`` (held-out seeds); a game
 already there is skipped, so a run can be resumed. Without ``--parent`` the
 teacher is the heuristic search; with it, the parent model guides the search.
 
+With ``--teacher-model``, policy rows come from move values instead of visits
+(see automata.training.move_value_teacher): on ``--teacher-fraction`` of the
+roots with 2..8 choices an expensive search scores every option, and only
+those roots are recorded for the policy. Value rows are unchanged.
+
 Example:
     PYTHONPATH=src .venv/bin/python -m automata.scripts.gen1_selfplay_npz \\
         --out runs/gen1/g0 --games 300 --validation-games 30 --workers 14
@@ -32,6 +37,7 @@ from automata.scripts.run_native_pool import (
 )
 from automata.search.config import SearchConfig
 from automata.search.contracts import LeafMode
+from automata.training.move_value_teacher import MoveValueTeacherSpec
 from automata.training.native_generation import (
     NativeGenerationConfig,
     NativeGenerationGame,
@@ -39,7 +45,9 @@ from automata.training.native_generation import (
 )
 from automata.training.native_splits import NativeSeedRange, NativeSplitConfig
 
-_Job = tuple[NativeGenerationGame, NativeGenerationConfig, Path, str | None]
+_Job = tuple[
+    NativeGenerationGame, NativeGenerationConfig, Path, str | None, MoveValueTeacherSpec | None
+]
 
 
 def _play(job: _Job) -> str:
@@ -50,7 +58,7 @@ def _play(job: _Job) -> str:
     torch.set_num_threads(1)
     # Every hero module, test fixtures included: the canonical Gen1 scope counts them.
     register_all_effects()
-    game, config, directory, parent = job
+    game, config, directory, parent, teacher = job
     started = time.perf_counter()
     meta = {
         "red": list(game.red_composition),
@@ -58,7 +66,9 @@ def _play(job: _Job) -> str:
         "split": game.seed_purpose,
         "world_seed": game.world_seed,
     }
-    result = generate_npz_game(game, config, directory, parent_artifact_path=parent, meta=meta)
+    result = generate_npz_game(
+        game, config, directory, parent_artifact_path=parent, meta=meta, teacher=teacher
+    )
     outcome = result.outcome
     return (
         f"{directory.parent.name}/{directory.name}: {outcome.reason} "
@@ -115,9 +125,25 @@ def main() -> None:
     parser.add_argument("--namespace", default="gen1-npz-v1")
     parser.add_argument("--parent", help="Gen1 artifact that guides the search")
     parser.add_argument("--parent-digest", help="its model digest (required with --parent)")
+    parser.add_argument("--teacher-model", help="Gen1 artifact whose value scores moves")
+    parser.add_argument("--teacher-digest", help="its model digest (required with it)")
+    parser.add_argument("--teacher-fraction", type=float, default=0.1)
+    parser.add_argument("--teacher-sims", type=int, default=4, help="simulations per option")
+    parser.add_argument("--teacher-beta", type=float, help="target = softmax(beta * win chance)")
     args = parser.parse_args()
     if bool(args.parent) != bool(args.parent_digest):
         raise SystemExit("--parent and --parent-digest go together")
+    teacher = None
+    if args.teacher_model:
+        if not args.teacher_digest or args.teacher_beta is None:
+            raise SystemExit("--teacher-model needs --teacher-digest and --teacher-beta")
+        teacher = MoveValueTeacherSpec(
+            model_path=args.teacher_model,
+            model_digest=args.teacher_digest,
+            fraction=args.teacher_fraction,
+            sims_per_option=args.teacher_sims,
+            beta=args.teacher_beta,
+        )
 
     split = NativeSplitConfig(
         namespace=args.namespace,
@@ -148,7 +174,7 @@ def main() -> None:
         explore_rounds=args.explore_rounds or None,
     )
     jobs: list[_Job] = [
-        (game, config, directory, args.parent)
+        (game, config, directory, args.parent, teacher)
         for game, directory in _games(args)
         if not directory.exists()
     ]

@@ -32,6 +32,7 @@ from automata.search.ismcts.strategy import (
 from automata.search.learned import LearnedSearchPolicy, LearnedStableValueEvaluator
 from automata.search.node import Key
 from automata.search.root import RootTarget
+from automata.training.move_value_teacher import MoveValueTeacher, MoveValueTeacherSpec
 from automata.training.native_dataset import NativeGameIdentity, native_game_id
 from automata.training.native_gen1 import (
     current_gen1_artifact_scope,
@@ -46,7 +47,7 @@ from automata.training.native_receipts import (
 )
 from automata.training.native_recorder import NativeDatasetRecorder
 from automata.training.native_splits import NativeSplitConfig, native_seed_purpose
-from automata.training.search_targets import search_policy_target_from_result
+from automata.training.search_targets import SearchPolicyTarget, search_policy_target_from_result
 from goa2.data.heroes import HeroRegistry
 from goa2.domain.models import TeamColor
 from goa2.domain.state import GameState
@@ -471,10 +472,16 @@ class _PlayedRootRecorder:
     strategy_id = "native-played-root-recorder-v1"
 
     def __init__(
-        self, delegate: SearchStrategy, recorder: NativeDatasetRecorder | NpzGameRecorder
+        self,
+        delegate: SearchStrategy,
+        recorder: NativeDatasetRecorder | NpzGameRecorder,
+        teacher: MoveValueTeacher | None = None,
     ) -> None:
         self._delegate = delegate
         self._recorder = recorder
+        # With a teacher, only the roots it scores get a policy row, and the
+        # row is its move-value target instead of the cheap search's visits.
+        self._teacher = teacher
 
     def select(
         self,
@@ -526,6 +533,16 @@ class _PlayedRootRecorder:
             perspective_team=perspective_team.value,
         )
         target = search_policy_target_from_result(result, observation.candidates)
+        if self._teacher is not None:
+            improved = self._teacher.target(state, perspective_team, root_target, legal)
+            if improved is None:
+                return result
+            target = SearchPolicyTarget(
+                actions=tuple(
+                    action.model_copy(update={"improved_probability": p})
+                    for action, p in zip(target.actions, improved, strict=True)
+                )
+            )
         self._recorder.record_policy(
             observation=observation,
             target=target,
@@ -546,10 +563,13 @@ def _learned_runtime(
     if parent_artifact_path is None:
         raise ValueError("GEN1_PARENT requires a parent artifact path")
     assert config.source_model_digest is not None
-    loaded = load_current_gen1_parent_artifact(
-        parent_artifact_path,
-        expected_model_digest=config.source_model_digest,
-    )
+    return _artifact_runtime(game, parent_artifact_path, config.source_model_digest)
+
+
+def _artifact_runtime(
+    game: NativeGenerationGame, artifact_path: str | Path, model_digest: str
+) -> Gen1SharedEncoderRuntime:
+    loaded = load_current_gen1_parent_artifact(artifact_path, expected_model_digest=model_digest)
     requirements = current_gen1_runtime_requirements(
         heroes=(*game.red_composition, *game.blue_composition),
         map_id=game.map_id,
@@ -582,6 +602,7 @@ def _build_agents(
     config: NativeGenerationConfig,
     recorder: NativeDatasetRecorder | NpzGameRecorder,
     runtime: Gen1SharedEncoderRuntime | None,
+    teacher: MoveValueTeacher | None = None,
 ) -> dict[str, ISMCTSAgent]:
     agents: dict[str, ISMCTSAgent] = {}
     explore_temperature = None
@@ -638,7 +659,7 @@ def _build_agents(
             sampled = VisitSamplingStrategy(
                 base, temperature_provider=explore_temperature, seed=action_seed
             )
-        played = _PlayedRootRecorder(sampled, recorder)
+        played = _PlayedRootRecorder(sampled, recorder, teacher)
         agent = ISMCTSAgent(
             search_config,
             environment_policy=environment,
@@ -743,17 +764,30 @@ def generate_npz_game(
     *,
     parent_artifact_path: str | Path | None = None,
     meta: dict[str, Any] | None = None,
+    teacher: MoveValueTeacherSpec | None = None,
 ) -> NativeGenerationResult:
     """Play one game like ``generate_native_game`` but record tensor chunks
-    (``native_npz``) instead of certified JSON; only decisive games publish."""
+    (``native_npz``) instead of certified JSON; only decisive games publish.
+    With ``teacher``, policy rows come from move values on a share of roots."""
     validated_game = _strict_game(game)
     validated_config = _validate_generation_config(config)
     map_path = _validate_game_scope(validated_game, validated_config)
     identity = _game_identity(validated_game, validated_config)
     runtime = _learned_runtime(validated_game, validated_config, parent_artifact_path)
+    move_teacher = None
+    if teacher is not None:
+        move_teacher = MoveValueTeacher(
+            _artifact_runtime(validated_game, teacher.model_path, teacher.model_digest),
+            sims_per_option=teacher.sims_per_option,
+            max_options=teacher.max_options,
+            fraction=teacher.fraction,
+            beta=teacher.beta,
+            seed=validated_game.world_seed,
+        )
+        meta = {**(meta or {}), "teacher": asdict(teacher)}
     recorder = NpzGameRecorder(directory, game=identity, meta=meta)
     try:
-        agents = _build_agents(validated_game, validated_config, recorder, runtime)
+        agents = _build_agents(validated_game, validated_config, recorder, runtime, move_teacher)
         outcome = run_game(
             list(validated_game.red_composition),
             list(validated_game.blue_composition),

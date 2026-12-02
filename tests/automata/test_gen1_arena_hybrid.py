@@ -5,8 +5,8 @@ from automata.decision import DecisionDescriptor
 from automata.models.contracts import LearnedStableValueOutput
 from automata.runtime.effects import register_all_effects
 from automata.runtime.value_boundary import detect_stable_value_boundary
-from automata.scripts.gen1_arena import HybridLeaf
 from automata.search.contracts import SearchContext
+from automata.search.learned import HybridLeaf
 from goa2.domain.models import GamePhase, TeamColor
 from goa2.domain.types import HeroID
 from goa2.engine.session import GameSession

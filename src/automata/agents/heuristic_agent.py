@@ -196,16 +196,27 @@ class HeuristicAgent:
             actions.append((action, value, False))
 
         scored_actions = []
-        legal_attack_targets: list[tuple[str, str]] | None = None
         dodge_context = _DodgeScoreContext()
         for action, value, is_primary in actions:
+            attack_card, attack_range = card, card_stats.range
+            if action == ActionType.SKILL and is_primary:
+                # Reload!: the skill performs another card's primary; an attack
+                # with a target there scores as that attack.
+                copied = _copied_primary_card(state, hero, card)
+                if copied is not None and copied.current_primary_action == ActionType.ATTACK:
+                    copied_stats = compute_card_stats(state, UnitID(hero_id), copied)
+                    if self._legal_attack_targets(
+                        state, hero, copied, copied_stats.range, text=True
+                    ):
+                        action, value = ActionType.ATTACK, copied_stats.primary_value
+                        attack_card, attack_range = copied, copied_stats.range
+            legal_attack_targets: list[tuple[str, str]] = []
             if action == ActionType.ATTACK:
-                if not can_perform_action_on_card(state, hero_id, action, card):
+                if not can_perform_action_on_card(state, hero_id, action, attack_card):
                     continue
-                if legal_attack_targets is None:
-                    legal_attack_targets = self._legal_attack_targets(
-                        state, hero, card, card_stats.range
-                    )
+                legal_attack_targets = self._legal_attack_targets(
+                    state, hero, attack_card, attack_range, text=is_primary
+                )
                 if not legal_attack_targets:
                     continue
             elif not self._is_card_action_available(state, hero, card, action, card_stats.range):
@@ -215,8 +226,8 @@ class HeuristicAgent:
                 score -= self._attack_dodge_risk_penalty(
                     state,
                     hero,
-                    card,
-                    card_stats.range,
+                    attack_card,
+                    attack_range,
                     legal_targets=legal_attack_targets,
                     context=dodge_context,
                 )
@@ -309,9 +320,32 @@ class HeuristicAgent:
         return bool(self._legal_attack_targets(state, hero, card, range_val))
 
     def _legal_attack_targets(
+        self, state: GameState, hero: Hero, card: Card, range_val: int, *, text: bool = False
+    ) -> list[tuple[str, str]]:
+        """Legal ``(attacking piece, target piece)`` pairs from public board state.
+
+        ``text``: the card's primary attack, so also its own targeting rules
+        (Snipe: exactly at maximum range, in a straight line)."""
+        legal = self._range_attack_targets(state, hero, card, range_val)
+        if not (text and legal):
+            return legal
+        rules = _attack_target_rules(state, hero, card)
+        if rules is None:
+            return legal
+        saved = state.current_actor_id
+        state.current_actor_id = hero.id  # the rules measure from the actor, as in play
+        try:
+            return [
+                pair
+                for pair in legal
+                if any(all(f.apply(pair[1], state, {}) for f in rule) for rule in rules)
+            ]
+        finally:
+            state.current_actor_id = saved
+
+    def _range_attack_targets(
         self, state: GameState, hero: Hero, card: Card, range_val: int
     ) -> list[tuple[str, str]]:
-        """Return legal ``(attacking piece, target piece)`` pairs from public board state."""
         team = hero.team or TeamColor.RED
         source_ids = state.get_piece_ids(str(hero.id)) or [str(hero.id)]
         target_ids = [
@@ -977,6 +1011,67 @@ class HeuristicAgent:
 
 
 _BATTLE_DISTANCE_CACHE: dict[tuple[str, frozenset[str]], dict[str, int]] = {}
+
+# Per effect id, learned from its steps the first time: False once known to
+# have no attack target rules / no performed copy, so it is not built again.
+_TARGET_RULE_EFFECTS: dict[str, bool] = {}
+_COPY_EFFECTS: dict[str, bool] = {}
+
+
+def _card_steps(state: GameState, hero: Hero, card: Card) -> list[Any] | None:
+    from goa2.engine.effects import CardEffectRegistry
+
+    effect = CardEffectRegistry.get_for_card(card)
+    if effect is None:
+        return None
+    try:
+        return effect.get_steps_with_stats(
+            state, hero, card, compute_card_stats(state, UnitID(str(hero.id)), card)
+        )
+    except Exception:  # ponytail: a text that only builds mid-turn keeps the plain range check
+        return None
+
+
+def _attack_target_rules(state: GameState, hero: Hero, card: Card) -> list[list[Any]] | None:
+    """The extra target filters of each attack the card's text picks a target
+    for (Snipe: exactly at maximum range and in a straight line). A target is
+    legal if it passes any one attack's. None: nothing to add to the range check."""
+    key = card.current_effect_id
+    if key is None or _TARGET_RULE_EFFECTS.get(key) is False:
+        return None
+    steps = _card_steps(state, hero, card)
+    if steps is None:
+        return None
+    from goa2.engine.steps import AttackSequenceStep
+
+    rules = [
+        list(step.target_filters)
+        for step in steps
+        if isinstance(step, AttackSequenceStep) and step.target_id_key is None
+    ]
+    has_rules = bool(rules) and all(rules)
+    _TARGET_RULE_EFFECTS[key] = has_rules
+    return rules if has_rules else None
+
+
+def _copied_primary_card(state: GameState, hero: Hero, card: Card) -> Card | None:
+    """The resolved card whose primary action this card's text performs (Reload!)."""
+    key = card.current_effect_id
+    if key is None or _COPY_EFFECTS.get(key) is False:
+        return None
+    steps = _card_steps(state, hero, card)
+    if steps is None:
+        return None
+    from goa2.engine.steps import PerformPrimaryActionStep, SetContextFlagStep
+
+    flags = {step.key: step.value for step in steps if isinstance(step, SetContextFlagStep)}
+    copies = [step.card_key for step in steps if isinstance(step, PerformPrimaryActionStep)]
+    _COPY_EFFECTS[key] = bool(copies)
+    card_id = next((flags[k] for k in copies if flags.get(k)), None)
+    return next(
+        (c for c in [*hero.played_cards, *hero.discard_pile] if c is not None and c.id == card_id),
+        None,
+    )
 
 
 def _supporters(state: GameState, heavy: Minion) -> int:

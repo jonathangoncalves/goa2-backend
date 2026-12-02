@@ -744,3 +744,52 @@ def test_an_immune_heavy_is_not_an_enemy_to_close_in_on() -> None:
 
     state.remove_entity(others[0].id)
     assert heavy_hex in agent._enemy_positions(state, TeamColor.RED)  # alone: fair game
+
+
+def _swift_facing(minion_at: tuple[int, int, int]) -> GameState:
+    from automata.runtime.effects import register_all_effects
+    from tests.engine.effects.builders import EffectScenarioBuilder
+
+    register_all_effects()
+
+    disk = [(q, r, -q - r) for q in range(-5, 6) for r in range(-5, 6) if abs(q + r) <= 5]
+    return (
+        EffectScenarioBuilder()
+        .with_hexes(disk)
+        .red_hero("hero_swift", at=(0, 0, 0))
+        .blue_minion("blue_minion", at=minion_at)
+        .build()
+    )
+
+
+@pytest.mark.parametrize(("minion_at", "attacks"), [((2, 2, -4), False), ((4, 0, -4), True)])
+def test_an_attack_counts_only_with_a_target_its_card_text_allows(minion_at, attacks) -> None:
+    """Live 02/12 (463973bfcabd): Snipe ("at maximum range, and in a straight
+    line") scored as an attack on any enemy within 4 spaces."""
+    from tests.engine.effects.builders import hero_card
+
+    state = _swift_facing(minion_at)
+    swift = state.get_hero(HeroID("hero_swift"))
+    assert swift is not None
+
+    score = HeuristicAgent(seed=1).score_card(state, swift, hero_card("Swift", "snipe"))
+
+    assert (score >= 15) is attacks
+
+
+@pytest.mark.parametrize(("minion_at", "attacks"), [((2, 2, -4), False), ((4, 0, -4), True)])
+def test_reload_scores_as_the_attack_it_repeats(minion_at, attacks) -> None:
+    """Reload! performs the rightmost resolved card: an attack with a target
+    there is an attack, not a plain skill."""
+    from tests.engine.effects.builders import hero_card
+
+    state = _swift_facing(minion_at)
+    swift = state.get_hero(HeroID("hero_swift"))
+    assert swift is not None
+    snipe = hero_card("Swift", "snipe")
+    snipe.state = CardState.RESOLVED
+    swift.played_cards = [snipe]
+
+    score = HeuristicAgent(seed=1).score_card(state, swift, hero_card("Swift", "reload"))
+
+    assert (score >= 15) is attacks

@@ -205,6 +205,11 @@ def main() -> None:
     parser.add_argument("--parent-digest")
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--chunks-per-step", type=int, default=8)
+    parser.add_argument(
+        "--policy-share",
+        type=float,
+        help="fraction of each step's chunks drawn from policy chunks (cycled); default: mixed as found",
+    )
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--token-width", type=int, default=32)
     parser.add_argument("--state-width", type=int, default=64)
@@ -314,14 +319,30 @@ def main() -> None:
     before = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out before: {json.dumps(before)}", flush=True)
     started = time.perf_counter()
-    order: list[_Chunk] = []
     running = {"policy": [], "value": []}  # type: dict[str, list[float]]
+    # With --policy-share, policy and value chunks are drawn from their own
+    # cycling lists: teacher policy rows are few next to the value rows.
+    pools = (
+        {"all": (list(train_chunks), args.chunks_per_step)}
+        if args.policy_share is None
+        else {
+            head: ([c for c in train_chunks if c[0] == head], k)
+            for head, k in (
+                ("policy", round(args.policy_share * args.chunks_per_step)),
+                ("value", args.chunks_per_step - round(args.policy_share * args.chunks_per_step)),
+            )
+        }
+    )
+    queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
     for step in range(1, args.steps + 1):
-        if len(order) < args.chunks_per_step:
-            more = list(train_chunks)
-            rng.shuffle(more)
-            order.extend(more)
-        batch_chunks, order = order[: args.chunks_per_step], order[args.chunks_per_step :]
+        batch_chunks = []
+        for name, (chunks, k) in pools.items():
+            if k and len(queues[name]) < k:
+                more = list(chunks)
+                rng.shuffle(more)
+                queues[name].extend(more)
+            batch_chunks += queues[name][:k]
+            queues[name] = queues[name][k:]
         optimizer.zero_grad(set_to_none=True)
         for head, arrays, targets in _prefetched(batch_chunks, winners, pool):
             loss, value, _, aux = _losses(

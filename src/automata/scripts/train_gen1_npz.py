@@ -52,6 +52,7 @@ AUX_NAMES = (
 )
 AUX_SCALE = np.asarray([1.0, 1.0, 4.0, 4.0, 2.0, 2.0, 0.5], dtype=np.float32)  # ~unit spread
 _AUX = {"on": False}
+_POLICY = {"temper": 1.0}  # targets ** temper, renormalized (sharper or flatter)
 _OWN, _ENEMY, _SELF, _ALLY, _MINION = 3, 4, 3, 4, 5  # vocabulary indices in the value schema
 
 
@@ -117,7 +118,11 @@ def _load(chunk: _Chunk, winners: dict[Path, str]) -> tuple[str, dict[str, np.nd
     head, path = chunk
     arrays = dict(np.load(path))
     if head == "policy":
-        return head, arrays, arrays.pop("policy_targets")
+        targets = arrays.pop("policy_targets")
+        if _POLICY["temper"] != 1.0:
+            targets = targets ** _POLICY["temper"]
+            targets = targets / np.maximum(targets.sum(axis=1, keepdims=True), 1e-12)
+        return head, arrays, targets
     red = arrays.pop("red")
     if _AUX["on"]:
         arrays["aux"] = _aux_targets(path.parent)[int(path.stem.split("-")[1])]
@@ -205,6 +210,15 @@ def main() -> None:
     parser.add_argument("--parent-digest")
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--chunks-per-step", type=int, default=8)
+    parser.add_argument(
+        "--policy-weight", type=float, default=1.0, help="scale of the policy loss in each step"
+    )
+    parser.add_argument(
+        "--policy-temper",
+        type=float,
+        default=1.0,
+        help="raise policy targets to this power and renormalize (2 = beta x2 for softmax targets)",
+    )
     parser.add_argument(
         "--policy-share",
         type=float,
@@ -334,6 +348,7 @@ def main() -> None:
         }
     )
     queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
+    _POLICY["temper"] = args.policy_temper  # training targets only; held out stays as recorded
     for step in range(1, args.steps + 1):
         batch_chunks = []
         for name, (chunks, k) in pools.items():
@@ -348,7 +363,8 @@ def main() -> None:
             loss, value, _, aux = _losses(
                 model, head, arrays, targets, args.device, schemas, 0.0, aux_head, args.aux_weight
             )
-            (loss / len(batch_chunks)).backward()
+            weight = args.policy_weight if head == "policy" else 1.0
+            (weight * loss / len(batch_chunks)).backward()
             running[head].append(value)
             if aux is not None:
                 running.setdefault("aux", []).append(aux)
@@ -365,6 +381,7 @@ def main() -> None:
                 + f"({(time.perf_counter() - started) / step:.2f} s/step)",
                 flush=True,
             )
+    _POLICY["temper"] = 1.0
     after = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out after: {json.dumps(after)}", flush=True)
 

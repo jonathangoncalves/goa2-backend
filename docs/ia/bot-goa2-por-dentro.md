@@ -6,6 +6,7 @@ O fork do ludoroo tem três bots que já jogam e um pipeline de treino que, até
 
 ## O que mudou
 
+- **v34 · 02/12** — Primeiros treinos de jogadas com o gabarito novo (~200 partidas da g5p). A rede passou a acertar a jogada favorita do gabarito em 43,6% das decisões separadas: o acaso dá 34,6% e a rede antes do treino dava 39,2%. É um começo, cerca de um terço do caminho até o teto de ~59%, e o limite agora é a quantidade de partidas. A rede com 6.164 partidas (g0 a g4) não superou a de 2.103: 69,8% contra 70,3%.
 - **v33 · 02/12** — A nota com pesos tirados das partidas empatou com o bot de hoje: 30 de 60. Ela volta à wave depois de levar push (1,1 casa contra 1,95), mas não ganha mais; fica tudo como está. Gabarito de jogadas pronto: em 1 de cada 4 decisões com 2 a 8 opções, a busca cara dá nota a cada opção, e o gabarito sai dessas notas. Medido testando cada posição duas vezes: com sorteios separados por opção, a melhor jogada se repete em 43% das vezes (acaso 34%). Com as opções testadas nos mesmos sorteios, se repete em 59% (acaso 35%). A geração g5p, com o gabarito pareado, roda aqui (13 núcleos) e no Mac (10).
 - **v32 · 01/12** — Caso curioso da quinta partida: na R3T2 o Tigerclaw envenenou o próprio aliado Gydion. A carta diz "um herói no alcance", e só os dois aliados estavam ao alcance. Decisão do Jonathan: não interferir, porque a jogada é legal e tem usos. A página ganhou gráficos de evolução: partidas, acerto da rede e confrontos.
 - **v31 · 01/12** — Tarefas extras testadas: a rede treinada também para prever o que muda até a próxima rodada (vidas, moedas, lacaios e zona da wave) acerta quem ganha em 70,3% das mesmas 140 partidas, contra 68,8% sem elas, e o erro da probabilidade cai de 0,550 para 0,540. O ganho é pequeno, mas veio de graça: a cabeça extra só existe no treino. Decidido: as tarefas extras ficam ligadas por padrão.
@@ -229,6 +230,23 @@ Sem pareamento, o ruído de cada simulação de 2 rodadas (cartas escondidas sor
 **Geração g5p (desde 02h34):** este PC com 13 núcleos (seeds 5000+, `runs/gen1/g5p-linux.log`) e o Mac com 10 (seeds 500000+, `~/goa2-selfplay/mac-g5p.log`, trazidas por `pull_mac_games.sh g5p`). Configuração: `--teacher-fraction 0.25 --teacher-sims 4 --teacher-beta 5 --teacher-paired`, rede all-g3-aux. No teste com 10% das decisões, uma partida 3v3 levou 20 min (normal: 4–6) e deu 64 linhas de gabarito. A jogada favorita levou em média 57% do peso, contra 33% de uma divisão igual; no gabarito antigo, 32% contra 31%. A g4 fechou com 3.547 partidas.
 
 **Confronto da nota ajustada (noite de 01/12):** 30 de 60 (faixa de 38% a 62%), empate. Medido como na v30: depois de levar push, os heróis com a nota nova ficaram a 1,1 casa da wave, contra 1,95 do bot de hoje. Heróis mataram 12 lacaios contra 10. Ela muda o comportamento no sentido esperado, mas não ganha mais partidas. Pela decisão de 30/11, a nota fica como está.
+
+### Primeiros treinos de jogadas, manhã de 02/12
+
+**Rede com todas as partidas antigas (all-g4-model, digest `83ec14e7…`):** 6.164 partidas (g0 a g4), as mesmas 140 separadas e 8.000 passos, com as extras. Resultado: 69,8% e erro 0,545, contra 70,3% e 0,540 da all-g3-aux. Triplicar as partidas, com a g4 jogada com 8 simulações, não melhorou a nota de quem ganha. O professor da g5p continua sendo a all-g3-aux.
+
+**Treinos de jogadas (`--policy-teacher-only --policy-share 0.25`, partindo da all-g3-aux):** 119 a 183 partidas da g5p no treino, 14 separadas (2.069 linhas de gabarito). Réguas nessas linhas: chute 1,120 e melhor possível 1,039. Parte dessa distância é ruído das notas, que ninguém consegue prever.
+
+| Treino | Medida de jogadas nas separadas | Favorita da rede = favorita do gabarito |
+|---|---|---|
+| Antes (all-g3-aux) | 1,1234 | 39,2% |
+| A: 1.000 passos | 1,1190 | — |
+| B: 3.000 passos | 1,1197 | **43,6%** |
+| C: 1.800 passos, peso 4, gabarito ao quadrado (`--policy-weight 4 --policy-temper 2`) | 1,1189 | 42,8% |
+
+O acaso dá 34,6%. Como teto, a busca cara concorda consigo mesma em ~59% das vezes (v33). A rede aprende, mas pouco: mais passos, peso maior e gabarito mais afiado deram o mesmo resultado. O que limita é a quantidade de exemplos. Teste de sanidade: treinando em uma só partida, a rede decora o gabarito, só que devagar (1,154 → 1,076, mínimo 1,046). Portanto aprender jogadas é possível, mas o empurrão de cada exemplo é fraco.
+
+**Ritmo da g5p:** ~38 partidas por hora somando as duas máquinas, com ~130 linhas de gabarito por partida. São cerca de 5 mil linhas por hora; à noite foram ~25 mil.
 
 ### Tarefas extras no treino, 01/12
 

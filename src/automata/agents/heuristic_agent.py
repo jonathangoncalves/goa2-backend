@@ -27,7 +27,7 @@ from goa2.domain.hex import Hex
 from goa2.domain.input import InputRequest, selection_value
 from goa2.domain.models import ActionType, CardTier, StatType, TeamColor
 from goa2.domain.models.card import Card
-from goa2.domain.models.unit import Hero, is_hero_unit
+from goa2.domain.models.unit import Hero, Minion, is_hero_unit
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID, UnitID
 from goa2.engine.filters_hex import FastTravelDestinationFilter
@@ -36,6 +36,7 @@ from goa2.engine.rules import (
     can_perform_action_on_card,
     find_reachable_hexes,
     get_safe_zones_for_fast_travel,
+    is_immune_to_actor,
     validate_target,
 )
 from goa2.engine.stats import compute_card_stats
@@ -108,9 +109,23 @@ class HeuristicAgent:
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
+        """Where the enemies worth closing in on are. An immune unit (a heavy
+        minion with friendly support, Death Seeker) is not, since bots kept
+        parking next to an immune heavy (live game 02/12), unless it is a heavy
+        one kill away from losing its immunity: with a single supporting minion
+        left, an ally may clear it this turn and open the heavy up."""
         enemy = TeamColor.BLUE if team == TeamColor.RED else TeamColor.RED
+        actor = next((str(h.id) for h in state.teams[team].heroes), None)
         out = []
         for unit in [*state.teams[enemy].heroes, *state.teams[enemy].minions]:
+            if (
+                actor is not None
+                and is_immune_to_actor(unit, state, actor)
+                and not (
+                    isinstance(unit, Minion) and unit.is_heavy and _supporters(state, unit) <= 1
+                )
+            ):
+                continue
             out.extend(state.get_positions(str(unit.id)))
         return out
 
@@ -962,6 +977,23 @@ class HeuristicAgent:
 
 
 _BATTLE_DISTANCE_CACHE: dict[tuple[str, frozenset[str]], dict[str, int]] = {}
+
+
+def _supporters(state: GameState, heavy: Minion) -> int:
+    """Other minions of the heavy's team in its lane's battle zone: what keeps
+    it immune (goa2.engine.rules.is_immune_to_actor)."""
+    zone_id = state.battle_zone_for_lane(heavy.lane_id)
+    zone = state.board.zones.get(zone_id) if zone_id else None
+    team = state.teams.get(heavy.team) if heavy.team is not None else None
+    if zone is None or team is None:
+        return 0
+    return sum(
+        1
+        for m in team.minions
+        if m.id != heavy.id
+        and m.lane_id == heavy.lane_id
+        and state.entity_locations.get(m.id) in zone.hexes
+    )
 
 
 def _battle_zone_distances(state: GameState) -> dict[str, int]:

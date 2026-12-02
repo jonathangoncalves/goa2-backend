@@ -710,7 +710,9 @@ def test_an_enemy_hero_and_an_enemy_minion_are_equal_targets() -> None:
     )
     state.move_unit(UnitID("hero_arien"), free)
     minion = next(
-        m for m in state.teams[TeamColor.BLUE].minions if state.get_position(str(m.id)) in zone.hexes
+        m
+        for m in state.teams[TeamColor.BLUE].minions
+        if state.get_position(str(m.id)) in zone.hexes
     )
     agent = HeuristicAgent()
 
@@ -718,3 +720,27 @@ def test_an_enemy_hero_and_an_enemy_minion_are_equal_targets() -> None:
     minion_score = agent._unit_id_score(state, str(minion.id), xargatha.team)
 
     assert hero_score == minion_score
+
+
+def test_an_immune_heavy_is_not_an_enemy_to_close_in_on() -> None:
+    """Live 02/12: bots kept ending moves next to an immune heavy minion. Still
+    worth closing in once a single kill would open it up (Jonathan's point)."""
+    from goa2.domain.models import Minion, MinionType
+
+    state = GameSetup.create_game(DEFAULT_MAP, ["Wasp"], ["Arien"], game_type="LONG", seed=1)
+    blue = state.teams[TeamColor.BLUE]
+    heavy = next((m for m in blue.minions if m.type == MinionType.HEAVY), None)
+    assert isinstance(heavy, Minion) and heavy.id in state.entity_locations
+    heavy_hex = state.get_position(str(heavy.id))
+    others = [m for m in blue.minions if m.id != heavy.id and m.id in state.entity_locations]
+    assert len(others) >= 2
+    agent = HeuristicAgent(seed=1)
+
+    assert heavy_hex not in agent._enemy_positions(state, TeamColor.RED)  # well protected
+
+    for minion in others[1:]:
+        state.remove_entity(minion.id)
+    assert heavy_hex in agent._enemy_positions(state, TeamColor.RED)  # one kill from open
+
+    state.remove_entity(others[0].id)
+    assert heavy_hex in agent._enemy_positions(state, TeamColor.RED)  # alone: fair game

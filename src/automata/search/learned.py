@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Never
 
 from automata.models.contracts import (
@@ -220,19 +221,26 @@ class ArtifactHybridLeaf:
 
 
 def preload_artifact(path: str, digest: str) -> Any:
-    """The loaded Gen1 artifact (weights and schemas), once per process."""
+    """The loaded Gen1 artifact (weights and schemas), once per process, from
+    the product-side loader (search must not import the training package)."""
     key = (str(path), digest)
     if key not in _ARTIFACTS:
+        import json
+
         import torch
 
-        from automata.runtime.effects import register_all_effects
-        from automata.training.native_gen1 import load_current_gen1_parent_artifact
+        from automata.models.contracts import ArtifactError
+        from automata.models.shared_encoder.artifacts.gen1_io import load_gen1_model_artifact
+        from goa2.data.heroes import HeroRegistry
 
-        # The canonical Gen1 scope counts the test-fixture heroes too; server
-        # search workers only register the game's own (goa2.bootstrap).
-        register_all_effects()
         torch.set_num_threads(1)  # one search process per core already
-        _ARTIFACTS[key] = load_current_gen1_parent_artifact(path, expected_model_digest=digest)
+        manifest = json.loads((Path(path) / "manifest.json").read_text())
+        known = set(HeroRegistry.list_heroes())
+        heroes = [hero for hero in manifest["supported_heroes"] if hero in known]
+        loaded = load_gen1_model_artifact(path, requirements=_gen1_requirements(heroes))
+        if loaded.manifest.model_digest != digest:
+            raise ArtifactError(f"model digest mismatch for {path}")
+        _ARTIFACTS[key] = loaded
     return _ARTIFACTS[key]
 
 
@@ -241,22 +249,47 @@ def artifact_runtime(path: str, digest: str, heroes: tuple[str, ...]) -> Any:
     key = (str(path), digest, tuple(sorted(heroes)))
     if key not in _ARTIFACT_RUNTIMES:
         from automata.models.shared_encoder.gen1_runtime import Gen1SharedEncoderRuntime
-        from automata.training.native_gen1 import current_gen1_runtime_requirements
 
         loaded = preload_artifact(path, digest)
         _ARTIFACT_RUNTIMES[key] = Gen1SharedEncoderRuntime(
             model=loaded.model,
             decision_schema=loaded.decision_schema,
             stable_value_schema=loaded.stable_value_schema,
-            requirements=current_gen1_runtime_requirements(
-                heroes=heroes, map_id="forgotten_island", game_type="LONG"
-            ),
+            requirements=_gen1_requirements(heroes),
             supported_heroes=loaded.manifest.supported_heroes,
             supported_maps=loaded.manifest.supported_maps,
             supported_game_types=loaded.manifest.supported_game_types,
             device="cpu",
         )
     return _ARTIFACT_RUNTIMES[key]
+
+
+def _gen1_requirements(heroes: Any) -> Any:
+    """Gen1 serving requirements for these heroes on the LONG forgotten_island
+    scope, built like goa2.server.bot_factory._runtime_requirements."""
+    from automata.models.contracts import CURRENT_MAP_SCHEMA_VERSION, Gen1RuntimeRequirements
+    from automata.models.contracts.compatibility import GEN1_RUNTIME_COMPATIBILITY_VERSION
+    from automata.models.shared_encoder.schema import StableValueTensorSchema, TensorFeatureSchema
+    from automata.observation.hero_adapters import HeroObservationAdapterRegistry
+
+    decision, stable = TensorFeatureSchema.current(), StableValueTensorSchema.current()
+    adapters = HeroObservationAdapterRegistry()
+    versions = adapters.registered_versions
+    names = frozenset(heroes)
+    return Gen1RuntimeRequirements(
+        runtime_compatibility_version=GEN1_RUNTIME_COMPATIBILITY_VERSION,
+        decision_observation_schema_version=decision.observation_schema_version,
+        stable_value_observation_schema_version=stable.observation_schema_version,
+        graph_observation_schema_version=stable.graph_observation_schema_version,
+        map_schema_version=CURRENT_MAP_SCHEMA_VERSION,
+        heroes=names,
+        map_id="forgotten_island",
+        game_type="LONG",
+        hero_adapter_versions={
+            "generic": adapters.generic_version,
+            **{name: versions.get(name, adapters.generic_version) for name in sorted(names)},
+        },
+    )
 
 
 __all__ = [

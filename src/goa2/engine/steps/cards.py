@@ -1901,9 +1901,7 @@ class PerformPrimaryActionStep(GameStep):
         if self.exclude_target_key:
             self._inject_exclusion_filter(steps, self.exclude_target_key)
 
-        logger.debug(
-            f"   [PERFORM] Performing primary action of {card.name} " f"({len(steps)} steps)"
-        )
+        logger.debug(f"   [PERFORM] Performing primary action of {card.name} ({len(steps)} steps)")
         return StepResult(
             is_finished=True,
             new_steps=[*steps, RestoreActionContextStep()],
@@ -2056,7 +2054,13 @@ class PerformCardActionStep(GameStep):
             val_res = state.validator.can_perform_action(
                 state, performer_id, act_type, context={"card": card}
             )
-            return bool(val_res.allowed)
+            if not val_res.allowed:
+                return False
+            # As in the card's own menu: no fast travel with nowhere safe to go
+            # (it used to end the turn without moving).
+            if act_type == ActionType.FAST_TRAVEL:
+                return _fast_travel_has_safe_zone(state, performer_id)
+            return True
 
         def compute_option(act_type: ActionType, base_val: int | None) -> tuple[int, str]:
             final_val = base_val or 0

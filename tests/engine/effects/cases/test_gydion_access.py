@@ -299,3 +299,20 @@ def test_with_no_castable_spell_the_access_card_action_stops() -> None:
     _prepare(state, "shocking_grasp")
     assert _offered_spells(state, "cantrip") is None
     assert state.get_card_by_id("shocking_grasp").state == CardState.SPELLBOOK
+
+
+@pytest.mark.effect_flow
+def test_cast_spell_menu_offers_no_fast_travel_without_a_safe_zone() -> None:
+    """Live 02/12 R2T1: Expeditious Retreat offered FAST_TRAVEL with an enemy
+    hero in Gydion's zone; choosing it ended the turn without moving."""
+    state = _state("cantrip")  # one zone, enemy hero in it: nowhere safe to travel
+    _prepare(state, "shocking_grasp", "magic_missile", "expeditious_retreat")
+    run = run_card(state, "hero_gydion")
+
+    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
+    run.expect_input(InputRequestType.SELECT_CARD).choose("expeditious_retreat")
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+
+    offered = {option.id for option in run.latest_request.options}
+    assert "MOVEMENT" in offered
+    assert "FAST_TRAVEL" not in offered

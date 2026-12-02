@@ -54,3 +54,19 @@ def test_hybrid_leaf_plays_on_to_a_stable_boundary_before_the_net_values_it() ->
     assert leaf.evaluate(context, state).value == 0.25
     assert net.boundaries[-1] == "ACTOR_READY"
     assert state.phase is GamePhase.PLANNING and len(wasp.hand) == hand  # leaf state untouched
+
+
+def test_artifact_hybrid_leaf_pickles_as_its_artifact_name() -> None:
+    import pickle
+
+    from automata.search.learned import ArtifactHybridLeaf
+
+    leaf = ArtifactHybridLeaf("runs/gen1/some-model", "abc", seed=3)
+    leaf._leaf = object()  # a loaded net never travels to the search workers
+    copy = pickle.loads(pickle.dumps(leaf))
+    assert (copy.path, copy.digest, copy.seed, copy._leaf) == (
+        "runs/gen1/some-model",
+        "abc",
+        3,
+        None,
+    )

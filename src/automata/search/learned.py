@@ -184,7 +184,83 @@ class HybridLeaf:
         )
 
 
+_ARTIFACTS: dict[tuple[str, str], Any] = {}
+_ARTIFACT_RUNTIMES: dict[tuple[str, str, tuple[str, ...]], Any] = {}
+
+
+class ArtifactHybridLeaf:
+    """``HybridLeaf`` named by a Gen1 artifact: pickles as path and digest, and
+    each process loads the net once (root-parallel workers receive the leaf
+    with every decision). The runtime is scoped to the game's own heroes, on
+    the LONG forgotten_island scope the nets are trained for."""
+
+    recipe_id = HybridLeaf.recipe_id
+
+    def __init__(self, path: str, digest: str, *, seed: int = 0) -> None:
+        self.path, self.digest, self.seed = str(path), digest, seed
+        self._leaf: HybridLeaf | None = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {"path": self.path, "digest": self.digest, "seed": self.seed}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._leaf = None
+
+    def evaluate(self, context: Any, state: Any) -> Any:
+        if self._leaf is None:
+            from automata.agents.heuristic_agent import HeuristicAgent
+
+            heroes = tuple(h.name for team in state.teams.values() for h in team.heroes)
+            self._leaf = HybridLeaf(
+                artifact_runtime(self.path, self.digest, heroes),
+                HeuristicAgent(seed=self.seed, live_hints=True),
+            )
+        return self._leaf.evaluate(context, state)
+
+
+def preload_artifact(path: str, digest: str) -> Any:
+    """The loaded Gen1 artifact (weights and schemas), once per process."""
+    key = (str(path), digest)
+    if key not in _ARTIFACTS:
+        import torch
+
+        from automata.runtime.effects import register_all_effects
+        from automata.training.native_gen1 import load_current_gen1_parent_artifact
+
+        # The canonical Gen1 scope counts the test-fixture heroes too; server
+        # search workers only register the game's own (goa2.bootstrap).
+        register_all_effects()
+        torch.set_num_threads(1)  # one search process per core already
+        _ARTIFACTS[key] = load_current_gen1_parent_artifact(path, expected_model_digest=digest)
+    return _ARTIFACTS[key]
+
+
+def artifact_runtime(path: str, digest: str, heroes: tuple[str, ...]) -> Any:
+    """A runtime over that artifact for exactly this game's heroes (cheap once loaded)."""
+    key = (str(path), digest, tuple(sorted(heroes)))
+    if key not in _ARTIFACT_RUNTIMES:
+        from automata.models.shared_encoder.gen1_runtime import Gen1SharedEncoderRuntime
+        from automata.training.native_gen1 import current_gen1_runtime_requirements
+
+        loaded = preload_artifact(path, digest)
+        _ARTIFACT_RUNTIMES[key] = Gen1SharedEncoderRuntime(
+            model=loaded.model,
+            decision_schema=loaded.decision_schema,
+            stable_value_schema=loaded.stable_value_schema,
+            requirements=current_gen1_runtime_requirements(
+                heroes=heroes, map_id="forgotten_island", game_type="LONG"
+            ),
+            supported_heroes=loaded.manifest.supported_heroes,
+            supported_maps=loaded.manifest.supported_maps,
+            supported_game_types=loaded.manifest.supported_game_types,
+            device="cpu",
+        )
+    return _ARTIFACT_RUNTIMES[key]
+
+
 __all__ = [
+    "ArtifactHybridLeaf",
     "HybridLeaf",
     "LearnedLeafEvaluator",
     "LearnedSearchPolicy",

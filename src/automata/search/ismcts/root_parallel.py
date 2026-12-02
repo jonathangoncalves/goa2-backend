@@ -200,6 +200,14 @@ def _init_worker() -> None:
     from goa2.bootstrap import register_all_effects
 
     register_all_effects()
+    hybrid = os.environ.get("GOA2_HYBRID_VALUE_MODEL")
+    if hybrid:
+        # Load the experimental hybrid leaf's net now, not inside the first
+        # decision's time budget (see goa2.server.bot_factory).
+        from automata.search.learned import preload_artifact
+
+        path, _, digest = hybrid.rpartition(":")
+        preload_artifact(path, digest)
 
 
 def search_pool() -> ProcessPoolExecutor:

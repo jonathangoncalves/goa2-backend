@@ -112,6 +112,15 @@ def agent_for_spec(
             from automata.search.compact_value import CompactValueLeafEvaluator
 
             leaf = CompactValueLeafEvaluator(value_model)
+        hybrid_model = os.environ.get("GOA2_HYBRID_VALUE_MODEL")
+        if hybrid_model and settings.artifact is None:
+            # Experimental: the same search, with a Gen1 net valuing where each
+            # 2-round rollout stops (automata.search.learned.HybridLeaf).
+            # "path:digest"; off unless set.
+            from automata.search.learned import ArtifactHybridLeaf
+
+            path, _, digest = hybrid_model.rpartition(":")
+            leaf = ArtifactHybridLeaf(path, digest, seed=seed)
         if settings.artifact is not None:
             if state is None or artifact_root is None:
                 raise ValueError("learned ISMCTS requires game state and artifact root")

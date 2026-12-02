@@ -61,6 +61,18 @@ def test_teacher_gives_every_card_the_same_number_of_simulations() -> None:
     )  # wider than max_options: no target
 
 
+def test_paired_teacher_scores_every_card_on_shared_draws() -> None:
+    state, root, legal = _planning_root()
+    teacher = MoveValueTeacher(_Net(), sims_per_option=2, paired=True)
+
+    first = teacher.evaluate(state, TeamColor.RED, root, legal, seed=5)
+    again = teacher.evaluate(state, TeamColor.RED, root, legal, seed=5)
+
+    assert first is not None and first.visits == (2,) * len(legal)
+    assert all(0.0 <= q <= 1.0 for q in first.q)
+    assert first == again  # same seed, same draws, same values
+
+
 def test_recorder_keeps_only_the_roots_the_teacher_scored() -> None:
     state, root, legal = _planning_root()
     policy = HeuristicAgent(seed=1)

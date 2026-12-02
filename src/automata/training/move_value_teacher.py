@@ -42,6 +42,7 @@ class MoveValueTeacherSpec:
     sims_per_option: int
     beta: float
     max_options: int = 8
+    paired: bool = False  # common random numbers across options (docs v33)
 
     def __post_init__(self) -> None:
         if not 0.0 < self.fraction <= 1.0:
@@ -62,6 +63,7 @@ class MoveValueTeacher:
         fraction: float = 1.0,
         beta: float = 0.0,
         seed: int = 0,
+        paired: bool = False,
     ) -> None:
         if sims_per_option < 1 or max_options < 2:
             raise ValueError("sims_per_option >= 1 and max_options >= 2")
@@ -72,6 +74,7 @@ class MoveValueTeacher:
         self.beta = beta
         self._rng = random.Random(seed)
         self._calls = 0
+        self.paired = paired
 
     def target(
         self, state: Any, perspective_team: Any, root_target: Any, legal: Sequence[Key]
@@ -109,6 +112,8 @@ class MoveValueTeacher:
         n = len(legal)
         if not 2 <= n <= self.max_options:
             return None
+        if self.paired:
+            return self._evaluate_paired(state, perspective_team, root_target, legal, seed=seed)
         policy = HeuristicAgent(seed=seed, live_hints=True)
         config = SearchConfig(
             iterations=self.sims_per_option * n,
@@ -137,6 +142,80 @@ class MoveValueTeacher:
             q=tuple(c.q if c is not None and c.visits else fill for c in stats),
             visits=tuple(c.visits if c is not None else 0 for c in stats),
         )
+
+    def _evaluate_paired(
+        self,
+        state: Any,
+        perspective_team: Any,
+        root_target: Any,
+        legal: tuple[Key, ...],
+        *,
+        seed: int,
+    ) -> MoveValues:
+        """Common random numbers: simulation j of every option starts from the
+        same sampled hidden cards and the same policy seeds, so the comparison
+        between options is paired and most of the shared luck cancels out."""
+        from automata.agents.heuristic_agent import HeuristicAgent
+        from automata.runtime.determinize import determinize
+        from automata.search.config import SearchConfig
+        from automata.search.continuation import AgentContinuationPolicy
+        from automata.search.contracts import LeafMode, SearchContext
+
+        # ponytail: drives the engine's private simulator and edge evaluation;
+        # promote a public "evaluate root edge" helper if paired values stay.
+        from automata.search.ismcts.engine import (
+            _decision_owner_id,
+            _evaluate_selected_edge,
+            _Simulator,
+        )
+        from automata.search.learned import HybridLeaf
+
+        owner = root_target.decision_owner_hero_id
+        totals = [0.0] * len(legal)
+        for j in range(self.sims_per_option):
+            sample = random.Random(seed).randrange(2**31) + j
+            cfg = SearchConfig(
+                iterations=1,
+                seed=sample,
+                cutoff_limit=2,
+                leaf_mode=LeafMode.BOUNDED_CONTINUATION,
+            )
+            for index, key in enumerate(legal):
+                policy = HeuristicAgent(seed=sample, live_hints=True)
+                world = determinize(state, owner, random.Random(sample))
+                sim = _Simulator(
+                    world,
+                    perspective_team,
+                    policy,
+                    owned_hero_ids=root_target.owned_hero_ids,
+                    cfg=cfg,
+                )
+                decision = sim.advance_to_root(root_target)
+                context = SearchContext(
+                    root_viewer_id=owner,
+                    perspective_team=perspective_team,
+                    current_owner_id=owner,
+                    decision=decision,
+                )
+                context = context.for_decision(
+                    decision, owner_id=_decision_owner_id(sim.state, decision, context)
+                )
+                totals[index] += _evaluate_selected_edge(
+                    sim,
+                    decision,
+                    key,
+                    cfg,
+                    root_target,
+                    is_root=True,
+                    context=context,
+                    continuation_policy=AgentContinuationPolicy(policy),
+                    leaf_evaluator=HybridLeaf(
+                        self._runtime, HeuristicAgent(seed=sample + 1, live_hints=True)
+                    ),
+                    cutoff_observer=None,
+                )
+        k = self.sims_per_option
+        return MoveValues(q=tuple(t / k for t in totals), visits=(k,) * len(legal))
 
 
 def move_value_target(q: Sequence[float], beta: float) -> tuple[float, ...]:

@@ -130,6 +130,11 @@ def main() -> None:
     parser.add_argument("--teacher-fraction", type=float, default=0.1)
     parser.add_argument("--teacher-sims", type=int, default=4, help="simulations per option")
     parser.add_argument("--teacher-beta", type=float, help="target = softmax(beta * win chance)")
+    parser.add_argument(
+        "--teacher-paired",
+        action="store_true",
+        help="score every option on the same sampled hidden cards and seeds (less noise)",
+    )
     args = parser.parse_args()
     if bool(args.parent) != bool(args.parent_digest):
         raise SystemExit("--parent and --parent-digest go together")
@@ -143,6 +148,7 @@ def main() -> None:
             fraction=args.teacher_fraction,
             sims_per_option=args.teacher_sims,
             beta=args.teacher_beta,
+            paired=args.teacher_paired,
         )
 
     split = NativeSplitConfig(

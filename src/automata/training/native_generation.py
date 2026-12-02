@@ -783,6 +783,7 @@ def generate_npz_game(
             fraction=teacher.fraction,
             beta=teacher.beta,
             seed=validated_game.world_seed,
+            paired=teacher.paired,
         )
         meta = {**(meta or {}), "teacher": asdict(teacher)}
     recorder = NpzGameRecorder(directory, game=identity, meta=meta)

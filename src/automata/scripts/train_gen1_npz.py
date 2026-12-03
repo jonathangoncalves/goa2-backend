@@ -260,6 +260,12 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--chunks-per-step", type=int, default=8)
     parser.add_argument(
+        "--merge-chunks",
+        type=int,
+        default=0,
+        help="forward at most this many chunks at once (0 = all of a head); same gradients",
+    )
+    parser.add_argument(
         "--policy-weight", type=float, default=1.0, help="scale of the policy loss in each step"
     )
     parser.add_argument(
@@ -414,26 +420,35 @@ def main() -> None:
             group = [chunk for chunk in loaded if chunk[0] == head]
             if not group:
                 continue
-            arrays, targets, row_weights, aux_weights = _merge(group)
-            loss, value, _, aux = _losses(
-                model,
-                head,
-                arrays,
-                targets,
-                args.device,
-                schemas,
-                0.0,
-                aux_head,
-                args.aux_weight,
-                row_weights=row_weights,
-                aux_weights=aux_weights,
-            )
             weight = args.policy_weight if head == "policy" else 1.0
-            (weight * loss / len(batch_chunks)).backward()
+            # The loss is a sum of chunk losses, so forwarding the group in parts
+            # (a wider network may not fit it in GPU memory at once) and adding
+            # their gradients gives the same step.
+            size = args.merge_chunks or len(group)
+            value_sum, aux_sum = 0.0, None
+            for start in range(0, len(group), size):
+                arrays, targets, row_weights, aux_weights = _merge(group[start : start + size])
+                loss, value, _, aux = _losses(
+                    model,
+                    head,
+                    arrays,
+                    targets,
+                    args.device,
+                    schemas,
+                    0.0,
+                    aux_head,
+                    args.aux_weight,
+                    row_weights=row_weights,
+                    aux_weights=aux_weights,
+                )
+                (weight * loss / len(batch_chunks)).backward()
+                value_sum += value
+                if aux is not None:
+                    aux_sum = (aux_sum or 0.0) + aux
             # Logged per chunk, as before the merge: the mean of the chunk losses.
-            running[head].append(value / len(group))
-            if aux is not None:
-                running.setdefault("aux", []).append(aux / len(group))
+            running[head].append(value_sum / len(group))
+            if aux_sum is not None:
+                running.setdefault("aux", []).append(aux_sum / len(group))
         torch.nn.utils.clip_grad_norm_(trained, config.max_gradient_norm)
         optimizer.step()
         if step % 100 == 0 or step == args.steps:

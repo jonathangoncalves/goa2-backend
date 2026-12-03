@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import goa2.engine.stats as stats
 from goa2.data.heroes.registry import HeroRegistry
@@ -121,6 +121,8 @@ class HeuristicAgent:
         # Off only to measure what reading card texts is worth (arena "cards"):
         # attack targeting rules, Reload!'s copy, skills' first choice.
         self._card_rules = card_rules
+        # (request, state, team, enemies) of the latest hex request scored.
+        self._enemies_memo: tuple[Any, ...] | None = None
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
@@ -800,7 +802,8 @@ class HeuristicAgent:
             return self._unit_score(state, option, self._acting_team(state, request))
 
         if rt in ("SELECT_HEX", "MOVEMENT_HEX", "FAST_TRAVEL_DESTINATION", "CHOOSE_RESPAWN_HEX"):
-            return self._hex_score(state, option, self._acting_team(state, request))
+            team = self._acting_team(state, request)
+            return self._hex_score(state, option, team, self._request_enemies(state, request, team))
 
         if rt == "SELECT_NUMBER":
             if "raw" in option.metadata:
@@ -1029,7 +1032,22 @@ class HeuristicAgent:
         )
         return 10.0 + (2.0 if in_battle else 0.0)
 
-    def _hex_score(self, state: GameState, option: Any, team: TeamColor) -> float:
+    def _request_enemies(
+        self, state: GameState, request: InputRequest, team: TeamColor
+    ) -> list[Any]:
+        """``_enemy_positions`` once per pending request: scored hex by hex, it
+        was asked again for every option of the same state (16% of a search
+        simulation). While a request is pending its state does not change."""
+        memo = self._enemies_memo
+        if memo is not None and memo[0] is request and memo[1] is state and memo[2] == team:
+            return cast(list[Any], memo[3])
+        enemies = self._enemy_positions(state, team)
+        self._enemies_memo = (request, state, team, enemies)
+        return enemies
+
+    def _hex_score(
+        self, state: GameState, option: Any, team: TeamColor, enemies: list[Any] | None = None
+    ) -> float:
         hexd = option.metadata.get("hex")
         if hexd is None:
             return 0.0
@@ -1037,7 +1055,7 @@ class HeuristicAgent:
             destination = Hex.model_validate(hexd)
         except (TypeError, ValueError):
             return 0.0
-        return self._position_score(state, destination, team) or 0.0
+        return self._position_score(state, destination, team, enemies) or 0.0
 
     def _position_score(
         self,

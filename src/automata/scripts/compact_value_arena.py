@@ -31,6 +31,8 @@ def _agent(
     *,
     seconds: float | None = None,
     leaf_mode: str = "BOUNDED_CONTINUATION",
+    card_rules: bool = True,
+    exact_root: bool = False,
 ) -> Any:
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.agents.ismcts_agent import ISMCTSAgent
@@ -40,7 +42,7 @@ def _agent(
     from automata.search.heuristic import HeuristicPrior
     from automata.search.ismcts.strategy import ISMCTSStrategy
 
-    policy = HeuristicAgent(seed=seed, live_hints=True)
+    policy = HeuristicAgent(seed=seed, live_hints=True, card_rules=card_rules)
     prior = HeuristicPrior(policy)
     continuation = AgentContinuationPolicy(policy)
     config = SearchConfig(
@@ -57,6 +59,11 @@ def _agent(
         leaf_evaluator=leaf,
         continuation_policy=continuation,
         evidence_z=PROD_EVIDENCE_Z,
+        root_prior=(
+            HeuristicPrior(HeuristicAgent(seed=seed, live_hints=True, exact_cards=True))
+            if exact_root
+            else None
+        ),
     )
     return _FallBack(
         ISMCTSAgent(

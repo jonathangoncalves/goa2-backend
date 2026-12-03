@@ -102,7 +102,12 @@ def _is_reversed_initiative(state: GameState) -> bool:
 
 class HeuristicAgent:
     def __init__(
-        self, seed: int = 0, *, live_hints: bool = False, exact_cards: bool = False
+        self,
+        seed: int = 0,
+        *,
+        live_hints: bool = False,
+        exact_cards: bool = False,
+        card_rules: bool = True,
     ) -> None:
         """``exact_cards``: ask the engine's own card menu, on a copy of the
         game, which actions each card offers here (every card text, ~15 ms a
@@ -113,6 +118,9 @@ class HeuristicAgent:
         self._rng = random.Random(seed)
         self._live_hints = live_hints
         self._exact_cards = exact_cards
+        # Off only to measure what reading card texts is worth (arena "cards"):
+        # attack targeting rules, Reload!'s copy, skills' first choice.
+        self._card_rules = card_rules
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
@@ -168,6 +176,31 @@ class HeuristicAgent:
         Public so the search layer can reuse it as an expansion prior. Pure and
         side-effect free; does not consult the RNG (callers break ties).
         """
+        scored_actions = self.card_actions(state, hero, card)
+        if not scored_actions:
+            return 0.0
+
+        best_score = max(score for score, _, _ in scored_actions)
+        if not any(is_primary for score, is_primary, _ in scored_actions if score == best_score):
+            # Primary card text generally resolves only for primary actions.
+            # Encode that preference solely as a tie-break, not as a material
+            # heuristic penalty that could hide a stronger secondary action.
+            best_score = math.nextafter(best_score, -math.inf)
+        if self._live_hints:
+            best_score += self._live_card_hint(
+                state,
+                hero,
+                card,
+                state.get_positions(str(hero.id)),
+                {action for _, _, action in scored_actions},
+            )
+        return best_score
+
+    def card_actions(
+        self, state: GameState, hero: Hero, card: Card
+    ) -> list[tuple[float, bool, ActionType]]:
+        """``(score, is_primary, action)`` for each action this card can take
+        here, as the score sees it (what ``score_card`` ranks)."""
         team = hero.team or TeamColor.RED
         positions = state.get_positions(str(hero.id))
         enemies = self._enemy_positions(state, team)
@@ -212,7 +245,7 @@ class HeuristicAgent:
             if action == ActionType.SKILL and is_primary:
                 # Reload!: the skill performs another card's primary; an attack
                 # with a target there scores as that attack.
-                copied = _copied_primary_card(state, hero, card)
+                copied = _copied_primary_card(state, hero, card) if self._card_rules else None
                 if copied is not None and copied.current_primary_action == ActionType.ATTACK:
                     copied_stats = compute_card_stats(state, UnitID(hero_id), copied)
                     if self._legal_attack_targets(
@@ -235,6 +268,14 @@ class HeuristicAgent:
                 state, hero, card, action, card_stats.range
             ):
                 continue
+            if (
+                offered is None
+                and is_primary
+                and action == ActionType.SKILL
+                and self._card_rules
+                and _first_choice_open(state, hero, card) is False
+            ):
+                continue  # its first choice has nothing to pick: the menu would not offer it
             score = self._card_action_score(action, value, nearest)
             if action == ActionType.ATTACK:
                 score -= self._attack_dodge_risk_penalty(
@@ -246,20 +287,7 @@ class HeuristicAgent:
                     context=dodge_context,
                 )
             scored_actions.append((score, is_primary, action))
-        if not scored_actions:
-            return 0.0
-
-        best_score = max(score for score, _, _ in scored_actions)
-        if not any(is_primary for score, is_primary, _ in scored_actions if score == best_score):
-            # Primary card text generally resolves only for primary actions.
-            # Encode that preference solely as a tie-break, not as a material
-            # heuristic penalty that could hide a stronger secondary action.
-            best_score = math.nextafter(best_score, -math.inf)
-        if self._live_hints:
-            best_score += self._live_card_hint(
-                state, hero, card, positions, {action for _, _, action in scored_actions}
-            )
-        return best_score
+        return scored_actions
 
     def _live_card_hint(
         self,
@@ -341,7 +369,7 @@ class HeuristicAgent:
         ``text``: the card's primary attack, so also its own targeting rules
         (Snipe: exactly at maximum range, in a straight line)."""
         legal = self._range_attack_targets(state, hero, card, range_val)
-        if not (text and legal):
+        if not (text and legal and self._card_rules):
             return legal
         rules = _attack_target_rules(state, hero, card)
         if rules is None:
@@ -1059,6 +1087,7 @@ def _engine_offered_actions(state: GameState, hero: Hero, card: Card) -> set[Act
 # have no attack target rules / no performed copy, so it is not built again.
 _TARGET_RULE_EFFECTS: dict[str, bool] = {}
 _COPY_EFFECTS: dict[str, bool] = {}
+_FIRST_CHOICE_EFFECTS: dict[str, bool] = {}
 
 
 def _card_steps(state: GameState, hero: Hero, card: Card) -> list[Any] | None:
@@ -1108,6 +1137,44 @@ def _attack_target_rules(state: GameState, hero: Hero, card: Card) -> list[list[
     has_rules = bool(rules) and all(rules)
     _TARGET_RULE_EFFECTS[key] = has_rules
     return rules if has_rules else None
+
+
+def _first_choice_open(state: GameState, hero: Hero, card: Card) -> bool | None:
+    """Whether the card's first choice has anything to pick, asked of that
+    choice itself on the live position (the check the engine's menu dry run
+    stops at, without copying the game). None when the text does not start
+    with a plain mandatory choice (choose-one modes, counts, conditions)."""
+    key = card.current_effect_id
+    if key is None or _FIRST_CHOICE_EFFECTS.get(key) is False:
+        return None
+    steps = _card_steps(state, hero, card)
+    from goa2.domain.models.enums import TargetType
+    from goa2.engine.steps import MultiSelectStep, SelectStep
+
+    first = steps[0] if steps else None
+    plain = (
+        isinstance(first, SelectStep | MultiSelectStep)
+        and first.is_mandatory
+        and first.active_if_key is None
+        and first.target_type != TargetType.NUMBER
+    )
+    _FIRST_CHOICE_EFFECTS[key] = plain
+    if not plain:
+        return None
+    assert first is not None
+    saved = state.current_actor_id
+    state.current_actor_id = hero.id
+    try:
+        result = first.model_copy(deep=True).resolve(state, {})
+    except Exception:  # ponytail: an engine error keeps the quick checks, never a crash
+        return None
+    finally:
+        state.current_actor_id = saved
+    if result.abort_action:
+        return False
+    if result.requires_input:
+        return bool(result.input_request is not None and result.input_request.options)
+    return True
 
 
 def _copied_primary_card(state: GameState, hero: Hero, card: Card) -> Card | None:

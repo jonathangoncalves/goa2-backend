@@ -793,3 +793,30 @@ def test_reload_scores_as_the_attack_it_repeats(minion_at, attacks) -> None:
     score = HeuristicAgent(seed=1).score_card(state, swift, hero_card("Swift", "reload"))
 
     assert (score >= 15) is attacks
+
+
+@pytest.mark.parametrize(("board_length", "attacks"), [(2, False), (3, True)])
+def test_an_attack_whose_target_is_the_cards_first_choice_uses_that_choices_rules(
+    board_length, attacks
+) -> None:
+    """Live 03/12 (ab482f6d7775, R4T1): Blink Strike needs an empty space behind
+    the adjacent enemy; with terrain there it still scored as an attack."""
+    from automata.runtime.effects import register_all_effects
+    from tests.engine.effects.builders import EffectScenarioBuilder, hero_card
+
+    register_all_effects()
+    state = (
+        EffectScenarioBuilder()
+        .line_board(length=board_length)
+        .red_hero("hero_tigerclaw", at=(0, 0, 0))
+        .blue_minion("blue_minion", at=(1, 0, -1))
+        .build()
+    )
+    tigerclaw = state.get_hero(HeroID("hero_tigerclaw"))
+    assert tigerclaw is not None
+
+    score = HeuristicAgent(seed=1).score_card(
+        state, tigerclaw, hero_card("Tigerclaw", "blink_strike")
+    )
+
+    assert (score >= 15) is attacks

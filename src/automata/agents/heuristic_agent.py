@@ -1033,22 +1033,35 @@ def _card_steps(state: GameState, hero: Hero, card: Card) -> list[Any] | None:
 
 
 def _attack_target_rules(state: GameState, hero: Hero, card: Card) -> list[list[Any]] | None:
-    """The extra target filters of each attack the card's text picks a target
-    for (Snipe: exactly at maximum range and in a straight line). A target is
-    legal if it passes any one attack's. None: nothing to add to the range check."""
+    """The target filters of each attack in the card's text: its own extra ones
+    (Snipe: exactly at maximum range and in a straight line), or those of the
+    card's first choice when that picks the attack's target (Blink Strike: an
+    adjacent enemy with an empty space behind it). A target is legal if it
+    passes any one attack's. None: nothing to add to the range check."""
     key = card.current_effect_id
     if key is None or _TARGET_RULE_EFFECTS.get(key) is False:
         return None
     steps = _card_steps(state, hero, card)
     if steps is None:
         return None
-    from goa2.engine.steps import AttackSequenceStep
+    from goa2.domain.models.enums import TargetType
+    from goa2.engine.steps import AttackSequenceStep, SelectStep
 
-    rules = [
-        list(step.target_filters)
-        for step in steps
-        if isinstance(step, AttackSequenceStep) and step.target_id_key is None
-    ]
+    first = steps[0] if steps else None
+    rules: list[list[Any]] = []
+    for step in steps:
+        if not isinstance(step, AttackSequenceStep):
+            continue
+        if step.target_id_key is None:
+            rules.append(list(step.target_filters))
+        elif (
+            isinstance(first, SelectStep)
+            and first.target_type == TargetType.UNIT
+            and first.output_key == step.target_id_key
+        ):
+            rules.append(list(first.filters))
+        else:
+            rules.append([])  # picked some other way: the range check stands
     has_rules = bool(rules) and all(rules)
     _TARGET_RULE_EFFECTS[key] = has_rules
     return rules if has_rules else None

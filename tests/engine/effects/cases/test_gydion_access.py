@@ -252,15 +252,22 @@ def test_new_school_primary_offers_only_its_prepared_spell_list(card_id: str) ->
 
 
 @pytest.mark.effect_flow
-def test_spent_allowed_spell_is_not_offered_and_outer_card_continues() -> None:
+def test_with_no_allowed_spell_prepared_the_access_card_offers_no_skill() -> None:
+    """Gydion's first round: nothing prepared, so the skill has nothing to
+    cast (03/12 audit: offered, it did nothing). Only the offer narrows: a
+    recorded SKILL answer still resolves, casting nothing."""
     state = _state("cantrip")
     _prepare(state, "shield")
     run = run_card(state, "hero_gydion")
 
-    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL").finish()
+    run.expect_input(InputRequestType.CHOOSE_ACTION)
+    assert "SKILL" not in {option.id for option in run.latest_request.options}
 
+    state.execution_stack[-1].pending_input = {"selection": "SKILL"}
+    result = process_stack(state)
+
+    assert result.input_request is None
     assert [spell.id for spell in state.get_hero("hero_gydion").spellbook] == ["shield"]
-    assert all(event.event_type != GameEventType.SPELL_CAST for event in run.events)
 
 
 def _offered_spells(state, access_card: str) -> list[str] | None:

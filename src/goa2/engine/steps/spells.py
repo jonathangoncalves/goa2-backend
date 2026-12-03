@@ -66,7 +66,9 @@ class CastSpellStep(GameStep):
         allowed = set(self.allowed_spell_ids)
         eligible = [spell for spell in owner.spellbook if spell.id in allowed]
         if not eligible:
-            return StepResult(is_finished=True)
+            # No allowed spell prepared (Gydion's first round): nothing to pick,
+            # so a dry run does not offer the action. Only the offer narrows.
+            return StepResult(is_finished=True, abort_action=probing() > 0)
         if self.pending_input is None and probing() <= 1:
             # A spell whose first required choice has nothing to pick (an
             # attack spell with no target) cannot be cast; with none castable

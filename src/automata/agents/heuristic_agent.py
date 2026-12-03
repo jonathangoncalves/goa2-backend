@@ -242,17 +242,32 @@ class HeuristicAgent:
             if offered is not None and action not in offered:
                 continue
             attack_card, attack_range = card, card_stats.range
-            if action == ActionType.SKILL and is_primary:
-                # Reload!: the skill performs another card's primary; an attack
-                # with a target there scores as that attack.
-                copied = _copied_primary_card(state, hero, card) if self._card_rules else None
-                if copied is not None and copied.current_primary_action == ActionType.ATTACK:
-                    copied_stats = compute_card_stats(state, UnitID(hero_id), copied)
-                    if self._legal_attack_targets(
-                        state, hero, copied, copied_stats.range, text=True
+            # What the card's own text can do here (None: not read).
+            text_open: bool | None = None
+            spells: list[Card] = []
+            if is_primary and self._card_rules and action in (ActionType.ATTACK, ActionType.SKILL):
+                text_open = _text_open(self, state, hero, card, spells)
+                if text_open is False and offered is None:
+                    continue  # nothing to do: the menu would not offer it
+            if action == ActionType.SKILL and is_primary and self._card_rules:
+                # Reload!: the skill performs another card's primary; a spell
+                # school casts a spell. An attack with a target there scores as
+                # that attack (the strongest, for spells).
+                copied = _copied_primary_card(state, hero, card)
+                candidates = [copied] if copied is not None else spells
+                for other in candidates:
+                    if other.current_primary_action != ActionType.ATTACK:
+                        continue
+                    other_stats = compute_card_stats(state, UnitID(hero_id), other)
+                    other_value = other_stats.primary_value or 0
+                    if other_value > (value if action == ActionType.ATTACK else -1) and (
+                        other in spells
+                        or self._legal_attack_targets(
+                            state, hero, other, other_stats.range, text=True
+                        )
                     ):
-                        action, value = ActionType.ATTACK, copied_stats.primary_value
-                        attack_card, attack_range = copied, copied_stats.range
+                        action, value = ActionType.ATTACK, other_value
+                        attack_card, attack_range = other, other_stats.range
             legal_attack_targets: list[tuple[str, str]] = []
             if action == ActionType.ATTACK:
                 if not can_perform_action_on_card(state, hero_id, action, attack_card):
@@ -260,22 +275,17 @@ class HeuristicAgent:
                 legal_attack_targets = self._legal_attack_targets(
                     state, hero, attack_card, attack_range, text=is_primary
                 )
-                # The engine's menu may know a target the quick check cannot see
-                # (a charge moves first: Mad Dash, Combat Reflexes).
-                if not legal_attack_targets and offered is None:
+                # The text may reach a target the quick check cannot see (a
+                # charge or a "you may move" first: Mad Dash, Combat Reflexes);
+                # with no one within reach it is no real attack.
+                if not legal_attack_targets and (
+                    text_open is False or (offered is None and text_open is not True)
+                ):
                     continue
             elif offered is None and not self._is_card_action_available(
                 state, hero, card, action, card_stats.range
             ):
                 continue
-            if (
-                offered is None
-                and is_primary
-                and action == ActionType.SKILL
-                and self._card_rules
-                and _first_choice_open(state, hero, card) is False
-            ):
-                continue  # its first choice has nothing to pick: the menu would not offer it
             score = self._card_action_score(action, value, nearest)
             if action == ActionType.ATTACK:
                 score -= self._attack_dodge_risk_penalty(
@@ -384,6 +394,42 @@ class HeuristicAgent:
             ]
         finally:
             state.current_actor_id = saved
+
+    def _step_attack_targets(
+        self,
+        state: GameState,
+        hero: Hero,
+        card: Card,
+        step: Any,
+        reach: int,
+        ctx: dict[str, Any],
+    ) -> list[tuple[str, str]]:
+        """Targets of one attack in a card's text, from where the hero stands or,
+        after a move of up to ``reach``, roughly within range of it (then the
+        attack's own extra rules, which measure from the hero, are not read)."""
+        legal = self._range_attack_targets(state, hero, card, step.range_val + reach)
+        if reach or not step.target_filters:
+            return legal
+        return [p for p in legal if all(f.apply(p[1], state, ctx) for f in step.target_filters)]
+
+    def _castable_spells(self, state: GameState, hero: Hero, step: Any) -> list[Card]:
+        """Prepared spells a spell-school card may cast that have something to
+        do here (the engine does not offer a spell whose first choice is empty)."""
+        owner = state.get_spellbook_owner()
+        if owner is None:
+            return []
+        allowed = set(step.allowed_spell_ids)
+        # Prepared spells lie facedown; cast, they are read face up.
+        prepared = [
+            spell.model_copy(update={"is_facedown": False})
+            for spell in owner.spellbook
+            if spell.id in allowed
+        ]
+        return [
+            spell
+            for spell in prepared
+            if spell.id == "wish" or _text_open(self, state, hero, spell) is not False
+        ]
 
     def _range_attack_targets(
         self, state: GameState, hero: Hero, card: Card, range_val: int
@@ -1087,7 +1133,23 @@ def _engine_offered_actions(state: GameState, hero: Hero, card: Card) -> set[Act
 # have no attack target rules / no performed copy, so it is not built again.
 _TARGET_RULE_EFFECTS: dict[str, bool] = {}
 _COPY_EFFECTS: dict[str, bool] = {}
-_FIRST_CHOICE_EFFECTS: dict[str, bool] = {}
+_PLAIN_TEXT_EFFECTS: dict[str, bool] = {}
+
+
+def _range_bound(filters: list[Any]) -> int | None:
+    from goa2.engine.filters import RangeFilter
+
+    bounds = [
+        f.max_range
+        for f in filters
+        if isinstance(f, RangeFilter)
+        and f.max_range is not None
+        and f.max_range_key is None
+        and f.origin_id is None
+        and f.origin_key is None
+        and f.origin_hex_key is None
+    ]
+    return min(bounds) if bounds else None
 
 
 def _card_steps(state: GameState, hero: Hero, card: Card) -> list[Any] | None:
@@ -1139,42 +1201,204 @@ def _attack_target_rules(state: GameState, hero: Hero, card: Card) -> list[list[
     return rules if has_rules else None
 
 
-def _first_choice_open(state: GameState, hero: Hero, card: Card) -> bool | None:
-    """Whether the card's first choice has anything to pick, asked of that
-    choice itself on the live position (the check the engine's menu dry run
-    stops at, without copying the game). None when the text does not start
-    with a plain mandatory choice (choose-one modes, counts, conditions)."""
+def _text_open(
+    agent: HeuristicAgent,
+    state: GameState,
+    hero: Hero,
+    card: Card,
+    spells_out: list[Card] | None = None,
+) -> bool | None:
+    """Whether the card's text has something to do here: the engine menu's dry
+    run (goa2.engine.probe) read on the live position without copying the
+    game. The text is walked to its first decision (open) or to a mandatory
+    choice with nothing to pick (closed); each "choose one" mode is walked on
+    its own (open if any mode is), a spell school is open if a prepared spell
+    is, and an attack after "you may move" needs a target within reach of the
+    move. A step that changes the game counts as open. ``spells_out`` gets the
+    castable spells. None: the text could not be built, or it adds nothing to
+    the quick checks (it opens with a plain attack or an action)."""
     key = card.current_effect_id
-    if key is None or _FIRST_CHOICE_EFFECTS.get(key) is False:
+    if key is None or _PLAIN_TEXT_EFFECTS.get(key):
         return None
     steps = _card_steps(state, hero, card)
-    from goa2.domain.models.enums import TargetType
-    from goa2.engine.steps import MultiSelectStep, SelectStep
-
-    first = steps[0] if steps else None
-    plain = (
-        isinstance(first, SelectStep | MultiSelectStep)
-        and first.is_mandatory
-        and first.active_if_key is None
-        and first.target_type != TargetType.NUMBER
-    )
-    _FIRST_CHOICE_EFFECTS[key] = plain
-    if not plain:
+    if steps is None:
         return None
-    assert first is not None
+    if steps:
+        _PLAIN_TEXT_EFFECTS[key] = _opens_plainly(steps[0])
+        if _PLAIN_TEXT_EFFECTS[key]:
+            return None
     saved = state.current_actor_id
-    state.current_actor_id = hero.id
+    state.current_actor_id = hero.id  # choices measure from the actor, as in play
     try:
-        result = first.model_copy(deep=True).resolve(state, {})
+        from goa2.engine.steps.phases import push_action_context
+
+        ctx: dict[str, Any] = {}
+        action = card.current_primary_action
+        if action is not None:
+            # as the engine sets it: target choices then apply attack immunity
+            push_action_context(
+                ctx,
+                action_type=ActionType.SKILL if action == ActionType.DEFENSE_SKILL else action,
+                card_id=card.id,
+                card_owner_id=str(hero.id),
+            )
+        return _walk_text(agent, state, hero, card, steps, 0, ctx, spells_out, None)
     except Exception:  # ponytail: an engine error keeps the quick checks, never a crash
         return None
     finally:
         state.current_actor_id = saved
-    if result.abort_action:
+
+
+def _opens_plainly(step: Any) -> bool:
+    """A text that opens with an attack with no extra target rules (the range
+    check says it all) or with an action that is no choice (always open)."""
+    from goa2.engine.steps import (
+        AttackSequenceStep,
+        CastSpellStep,
+        CheckContextConditionStep,
+        MultiSelectStep,
+        PerformPrimaryActionStep,
+        SelectStep,
+        SetContextFlagStep,
+    )
+
+    if step.active_if_key or step.skip_if_key:
         return False
-    if result.requires_input:
-        return bool(result.input_request is not None and result.input_request.options)
+    if isinstance(step, AttackSequenceStep):
+        return step.target_id_key is None and not step.target_filters
+    return not isinstance(
+        step,
+        SelectStep
+        | MultiSelectStep
+        | CastSpellStep
+        | PerformPrimaryActionStep
+        | SetContextFlagStep
+        | CheckContextConditionStep,
+    )
+
+
+def _walk_text(
+    agent: HeuristicAgent,
+    state: GameState,
+    hero: Hero,
+    card: Card,
+    steps: list[Any],
+    start: int,
+    ctx: dict[str, Any],
+    spells_out: list[Card] | None,
+    reach: int | None,
+) -> bool:
+    """``reach``: a "you may move" choice was passed, moving up to this far."""
+    from goa2.domain.models.enums import TargetType
+    from goa2.engine.steps import (
+        AttackSequenceStep,
+        CastSpellStep,
+        CheckContextConditionStep,
+        MultiSelectStep,
+        PerformPrimaryActionStep,
+        SelectStep,
+        SetContextFlagStep,
+    )
+
+    for i in range(start, len(steps)):
+        step = steps[i]
+        if step.should_skip(ctx):
+            continue
+        if isinstance(step, SetContextFlagStep | CheckContextConditionStep):
+            step.resolve(state, ctx)  # they only write the context
+            continue
+        if isinstance(step, AttackSequenceStep):
+            if step.target_id_key is not None:
+                return True  # its target was picked by an earlier choice
+            return bool(agent._step_attack_targets(state, hero, card, step, reach or 0, ctx))
+        if reach is not None:
+            return True  # after the move comes something other than an attack
+        if (
+            isinstance(step, SelectStep)
+            and step.target_type == TargetType.NUMBER
+            and step.number_labels
+            and step.number_options
+        ):
+            return any(
+                _walk_text(
+                    agent,
+                    state,
+                    hero,
+                    card,
+                    steps,
+                    i + 1,
+                    {**ctx, step.output_key: n},
+                    spells_out,
+                    None,
+                )
+                for n in step.number_options
+            )
+        if (
+            isinstance(step, SelectStep)
+            and step.target_type == TargetType.HEX
+            and not step.is_mandatory
+            and (bound := _range_bound(step.filters)) is not None
+        ):
+            # "You may move": it never closes the text; only how far it reaches
+            # matters (bounded by its range rule, without listing the board).
+            reach = bound
+            continue
+        if isinstance(step, SelectStep | MultiSelectStep):
+            result = step.model_copy(deep=True).resolve(state, ctx)
+            if result.abort_action:
+                return False
+            options = result.input_request.options if result.input_request else []
+            if not (result.requires_input and options):
+                continue  # nothing to pick and optional, or picked by itself
+            if getattr(step, "target_type", None) != TargetType.HEX:
+                return True
+            positions = state.get_positions(str(hero.id))
+            topology = get_topology_service()
+            hexes = [Hex.model_validate(o.metadata["hex"]) for o in options if "hex" in o.metadata]
+            reach = int(
+                max((topology.distance(p, h, state) for p in positions for h in hexes), default=0)
+            )
+            continue
+        if isinstance(step, CastSpellStep):
+            castable = agent._castable_spells(state, hero, step)
+            if spells_out is not None:
+                spells_out.extend(castable)
+            return bool(castable)
+        if isinstance(step, PerformPrimaryActionStep):
+            performed = _hero_card(hero, ctx.get(step.card_key))
+            if performed is None:
+                continue  # no card to perform: does nothing
+            performed_action = performed.current_primary_action
+            if performed_action == ActionType.ATTACK:
+                # with no target, only Clear in its place (when there is something to clear)
+                performed_range = compute_card_stats(state, UnitID(str(hero.id)), performed).range
+                return bool(
+                    agent._legal_attack_targets(state, hero, performed, performed_range, text=True)
+                    or step._replacement_action(
+                        state, ctx, str(hero.id), performed, performed_action
+                    )
+                )
+            if performed_action != ActionType.SKILL:
+                return True
+            return _text_open(agent, state, hero, performed) is not False
+        if card.current_primary_action == ActionType.ATTACK:
+            continue  # on an attack card the attack is the point: read on to it
+        return True  # a skill that changes the game does something
     return True
+
+
+def _hero_card(hero: Hero, card_id: Any) -> Card | None:
+    """The hero's resolved, discarded or held card with this id."""
+    if not card_id:
+        return None
+    return next(
+        (
+            c
+            for c in [*hero.played_cards, *hero.discard_pile, *hero.hand]
+            if c is not None and c.id == card_id
+        ),
+        None,
+    )
 
 
 def _copied_primary_card(state: GameState, hero: Hero, card: Card) -> Card | None:

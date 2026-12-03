@@ -837,19 +837,24 @@ def _line_state(hero: str, enemy_at: tuple[int, int, int], length: int = 6) -> G
 
 
 @pytest.mark.parametrize(
-    ("hero", "card_id", "enemy_at", "cheap_attacks", "exact_attacks"),
+    ("hero", "card_id", "enemy_at", "attacks"),
     [
         # Tree Slam on a hero needs a tree next to Wuk to remove: none here.
-        ("Wuk", "tree_slam", (1, 0, -1), True, False),
-        # Mad Dash moves 2 first, then attacks: the quick check only looks around.
-        ("Brogan", "mad_dash", (3, 0, -3), False, True),
+        ("Wuk", "tree_slam", (1, 0, -1), False),
+        # Mad Dash moves 2 first, then attacks: the text sees past the move.
+        ("Brogan", "mad_dash", (3, 0, -3), True),
+        # Combat Reflexes may move 1 before attacking an adjacent unit.
+        ("Tigerclaw", "combat_reflexes", (2, 0, -2), True),
+        ("Tigerclaw", "combat_reflexes", (4, 0, -4), False),
+        # Throwing Axe: "you may discard a card; if you do, target in range".
+        ("Brogan", "throwing_axe", (2, 0, -2), True),
     ],
 )
-def test_exact_cards_score_what_the_engine_menu_offers(
-    hero, card_id, enemy_at, cheap_attacks, exact_attacks
-) -> None:
-    """Audit 03/12: the quick checks misjudged 11.5% of cards in hand; the
-    exact mode asks the engine's own card menu (used at the real decision)."""
+def test_both_card_checks_read_what_the_card_text_can_do(hero, card_id, enemy_at, attacks) -> None:
+    """Audit 03/12: the quick checks misjudged 11.5% of cards in hand. The exact
+    mode asks the engine's own card menu (the real decision); the quick one,
+    used inside simulations, walks the card's text on the live position. Both
+    agree; an attack with no one within reach of its move is no attack."""
     from tests.engine.effects.builders import hero_card
 
     state = _line_state(hero, enemy_at)
@@ -860,5 +865,41 @@ def test_exact_cards_score_what_the_engine_menu_offers(
     cheap = HeuristicAgent(seed=1).score_card(state, me, card)
     exact = HeuristicAgent(seed=1, exact_cards=True).score_card(state, me, card)
 
-    assert (cheap >= 15) is cheap_attacks
-    assert (exact >= 15) is exact_attacks
+    assert (cheap >= 15) is attacks
+    assert (exact >= 15) is attacks
+
+
+@pytest.mark.parametrize(
+    ("minion_at", "action"),
+    [((1, 0, -1), "ATTACK"), ((4, 0, -4), None)],
+)
+def test_spell_school_is_read_through_its_prepared_spells(minion_at, action) -> None:
+    """Gydion's Lesser Evocation casts Burning Hands (attack an adjacent unit)
+    or Fireball; with only Burning Hands prepared and no one adjacent it has
+    nothing to cast, so the engine does not offer it. With a target it scores
+    as the spell's attack."""
+    from automata.runtime.effects import register_all_effects
+    from goa2.domain.models import CardState
+    from tests.engine.effects.builders import EffectScenarioBuilder
+    from tests.engine.effects.gydion_common import fresh_gydion, gydion_card
+
+    register_all_effects()
+    state = (
+        EffectScenarioBuilder()
+        .line_board(length=6)
+        .red_hero("hero_gydion", at=(0, 0, 0))
+        .blue_minion("enemy_minion", at=minion_at)
+        .build()
+    )
+    me = state.get_hero(HeroID("hero_gydion"))
+    assert me is not None
+    me.spells = [spell.model_copy(deep=True) for spell in fresh_gydion().spells]
+    for spell in me.spells:
+        if spell.id == "burning_hands":
+            spell.state, spell.is_facedown = CardState.SPELLBOOK, True
+    card = gydion_card("lesser_evocation")
+    card.is_facedown = False  # in hand, face up to its owner
+
+    for agent in (HeuristicAgent(seed=1), HeuristicAgent(seed=1, exact_cards=True)):
+        primary = [a.name for _, is_primary, a in agent.card_actions(state, me, card) if is_primary]
+        assert primary == ([action] if action else [])

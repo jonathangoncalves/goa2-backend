@@ -86,6 +86,9 @@ def _search_root(payload: bytes, seed: int, deadline: float | None) -> RootStats
             root_target=target,
             continuation_policy=AgentContinuationPolicy(policy),
             leaf_evaluator=leaf,
+            root_prior=HeuristicPrior(
+                HeuristicAgent(seed=seed, live_hints=live_hints, exact_cards=True)
+            ),
         )
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"

@@ -820,3 +820,45 @@ def test_an_attack_whose_target_is_the_cards_first_choice_uses_that_choices_rule
     )
 
     assert (score >= 15) is attacks
+
+
+def _line_state(hero: str, enemy_at: tuple[int, int, int], length: int = 6) -> GameState:
+    from automata.runtime.effects import register_all_effects
+    from tests.engine.effects.builders import EffectScenarioBuilder
+
+    register_all_effects()
+    return (
+        EffectScenarioBuilder()
+        .line_board(length=length)
+        .red_hero(f"hero_{hero.lower()}", at=(0, 0, 0))
+        .blue_hero("blue_hero", at=enemy_at)
+        .build()
+    )
+
+
+@pytest.mark.parametrize(
+    ("hero", "card_id", "enemy_at", "cheap_attacks", "exact_attacks"),
+    [
+        # Tree Slam on a hero needs a tree next to Wuk to remove: none here.
+        ("Wuk", "tree_slam", (1, 0, -1), True, False),
+        # Mad Dash moves 2 first, then attacks: the quick check only looks around.
+        ("Brogan", "mad_dash", (3, 0, -3), False, True),
+    ],
+)
+def test_exact_cards_score_what_the_engine_menu_offers(
+    hero, card_id, enemy_at, cheap_attacks, exact_attacks
+) -> None:
+    """Audit 03/12: the quick checks misjudged 11.5% of cards in hand; the
+    exact mode asks the engine's own card menu (used at the real decision)."""
+    from tests.engine.effects.builders import hero_card
+
+    state = _line_state(hero, enemy_at)
+    me = state.get_hero(HeroID(f"hero_{hero.lower()}"))
+    assert me is not None
+    card = hero_card(hero, card_id)
+
+    cheap = HeuristicAgent(seed=1).score_card(state, me, card)
+    exact = HeuristicAgent(seed=1, exact_cards=True).score_card(state, me, card)
+
+    assert (cheap >= 15) is cheap_attacks
+    assert (exact >= 15) is exact_attacks

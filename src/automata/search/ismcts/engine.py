@@ -1986,8 +1986,13 @@ def search(
     cutoff_observer: CutoffObserver | None = None,
     continuation_policy: ContinuationPolicy | Agent | None = None,
     leaf_evaluator: LeafEvaluator | None = None,
+    root_prior: SearchPolicy | None = None,
 ) -> SearchResult:
     """Run ISMCTS anchored to ``root_target`` and return its robust child.
+
+    ``root_prior`` scores the root decision only (once, on the real position),
+    where a costlier but exact policy is affordable; ``prior`` scores every
+    other node. Defaults to ``prior``.
 
     The root is defined explicitly by ``root_target`` (see :class:`RootTarget`):
     kind, owned hero(s), and — for input roots — the exact ``InputRequest.id``
@@ -2076,14 +2081,15 @@ def search(
 
     root_policy: PolicyScores | None = None
     root_priors: dict[Key, float] | None = None
-    if prior is not None:
+    root_scorer = root_prior or prior
+    if root_scorer is not None:
         root_context = SearchContext(
             root_viewer_id=root_target.decision_owner_hero_id,
             perspective_team=our_team,
             current_owner_id=root_target.decision_owner_hero_id,
             decision=root_decision,
         )
-        root_policy = score_policy(prior, root_context, validated_root_state, root_legal)
+        root_policy = score_policy(root_scorer, root_context, validated_root_state, root_legal)
         root_weights = dict(zip(root_legal, root_policy.scores, strict=True))
         root_priors = (
             root_weights

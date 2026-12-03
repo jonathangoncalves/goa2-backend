@@ -155,6 +155,7 @@ class ISMCTSStrategy:
         cutoff_observer: CutoffObserver | None = None,
         search_runner: SearchRunner | None = None,
         evidence_z: float | None = None,
+        root_prior: SearchPolicy | None = None,
     ) -> None:
         """``evidence_z``: see ``choose_root_action``; ``None`` plays the
         search's robust child."""
@@ -162,6 +163,7 @@ class ISMCTSStrategy:
         self._environment_policy = environment_policy
         self._config = config
         self._prior = prior
+        self._root_prior = root_prior
         self._leaf_evaluator = leaf_evaluator
         self._continuation_policy = (
             AgentContinuationPolicy(environment_policy)
@@ -190,6 +192,7 @@ class ISMCTSStrategy:
             cutoff_observer=self._cutoff_observer,
             continuation_policy=self._continuation_policy,
             leaf_evaluator=self._leaf_evaluator,
+            **({"root_prior": self._root_prior} if self._root_prior is not None else {}),
         )
         best = result.best_key
         if self._evidence_z is not None and len(candidates) > 1:

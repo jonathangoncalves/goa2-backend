@@ -101,11 +101,18 @@ def _is_reversed_initiative(state: GameState) -> bool:
 
 
 class HeuristicAgent:
-    def __init__(self, seed: int = 0, *, live_hints: bool = False) -> None:
+    def __init__(
+        self, seed: int = 0, *, live_hints: bool = False, exact_cards: bool = False
+    ) -> None:
+        """``exact_cards``: ask the engine's own card menu, on a copy of the
+        game, which actions each card offers here (every card text, ~15 ms a
+        card), instead of the quick static checks. For real decisions and the
+        search root; simulations keep the quick checks."""
         import random
 
         self._rng = random.Random(seed)
         self._live_hints = live_hints
+        self._exact_cards = exact_cards
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
@@ -197,7 +204,10 @@ class HeuristicAgent:
 
         scored_actions = []
         dodge_context = _DodgeScoreContext()
+        offered = _engine_offered_actions(state, hero, card) if self._exact_cards else None
         for action, value, is_primary in actions:
+            if offered is not None and action not in offered:
+                continue
             attack_card, attack_range = card, card_stats.range
             if action == ActionType.SKILL and is_primary:
                 # Reload!: the skill performs another card's primary; an attack
@@ -217,9 +227,13 @@ class HeuristicAgent:
                 legal_attack_targets = self._legal_attack_targets(
                     state, hero, attack_card, attack_range, text=is_primary
                 )
-                if not legal_attack_targets:
+                # The engine's menu may know a target the quick check cannot see
+                # (a charge moves first: Mad Dash, Combat Reflexes).
+                if not legal_attack_targets and offered is None:
                     continue
-            elif not self._is_card_action_available(state, hero, card, action, card_stats.range):
+            elif offered is None and not self._is_card_action_available(
+                state, hero, card, action, card_stats.range
+            ):
                 continue
             score = self._card_action_score(action, value, nearest)
             if action == ActionType.ATTACK:
@@ -1011,6 +1025,35 @@ class HeuristicAgent:
 
 
 _BATTLE_DISTANCE_CACHE: dict[tuple[str, frozenset[str]], dict[str, int]] = {}
+
+
+def _engine_offered_actions(state: GameState, hero: Hero, card: Card) -> set[ActionType] | None:
+    """What the engine's card menu would offer for ``card`` if ``hero`` played
+    it in this position: the menu's own dry run of every attack and skill (the
+    rule that an action whose first choice has nothing to pick is not
+    offered). None when it cannot be asked (hero off the board, engine error):
+    the quick checks then decide."""
+    if not state.has_board_presence(str(hero.id)):
+        return None
+    from goa2.engine.probe import clone_state
+    from goa2.engine.steps.cards import ResolveCardStep
+
+    trial = clone_state(state)
+    trial_hero = trial.get_hero(hero.id)
+    if trial_hero is None:
+        return None
+    trial_hero.current_turn_card = card.model_copy(deep=True)
+    trial.current_actor_id = trial_hero.id
+    try:
+        result = ResolveCardStep(hero_id=str(trial_hero.id)).resolve(trial, trial.execution_context)
+    except Exception:  # ponytail: an engine error keeps the quick checks, never a crash
+        return None
+    request = result.input_request
+    if request is None:
+        return set()
+    names = {str(option.id) for option in request.options}
+    return {action for action in ActionType if action.name in names}
+
 
 # Per effect id, learned from its steps the first time: False once known to
 # have no attack target rules / no performed copy, so it is not built again.

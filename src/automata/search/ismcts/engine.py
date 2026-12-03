@@ -302,10 +302,78 @@ class SearchProgressionError(RuntimeError):
             self.root_search_plan = plan
 
 
-def _state_fingerprint(state: GameState) -> bytes:
+class _Fingerprint:
+    """Progression fingerprint of a state, serialized only when it can matter.
+
+    Serializing the whole state was a fifth of every simulation, yet the
+    guards almost never meet a state twice. ``cheap`` comes from serialized
+    fields only, so equal states share it; ``full`` (the serialization without
+    the immutable board) is made only once ``cheap`` has been seen before.
+    Fingerprints are equal only when both hold equal serializations: a real
+    loop is caught one cycle later than with eager serialization, and a
+    guard can never fire on states that merely share the cheap key.
+    """
+
+    __slots__ = ("cheap", "full")
+
+    def __init__(self, cheap: tuple[object, ...], full: bytes | None) -> None:
+        self.cheap, self.full = cheap, full
+
+    def __hash__(self) -> int:
+        return hash(self.cheap)
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, _Fingerprint)
+            and self.full is not None
+            and self.cheap == other.cheap
+            and self.full == other.full
+        )
+
+
+# Cheap keys met since the latest _Simulator started. Only decides when to
+# serialize: emptied too early (another simulator, another thread), it just
+# costs one more cycle before a loop is caught.
+_SEEN_CHEAP: set[tuple[object, ...]] = set()
+
+
+def _cheap_state_key(state: GameState) -> tuple[object, ...]:
+    return (
+        state.phase,
+        state.round,
+        state.turn,
+        state.resolution_step,
+        state.current_actor_id,
+        state.next_entity_id,
+        len(state.execution_stack),
+        len(state.input_stack),
+        len(state.execution_context),
+        len(state.active_effects),
+        len(state.misc_entities),
+        tuple(state.entity_locations.items()),
+        tuple(
+            (
+                len(hero.hand),
+                len(hero.discard_pile),
+                len(hero.played_cards),
+                hero.gold,
+                hero.level,
+                hero.current_turn_card.id if hero.current_turn_card is not None else None,
+            )
+            for team in state.teams.values()
+            for hero in team.heroes
+        ),
+    )
+
+
+def _state_fingerprint(state: GameState) -> _Fingerprint:
     """Stable progression fingerprint without the immutable/derived board."""
+    cheap = _cheap_state_key(state)
+    if cheap not in _SEEN_CHEAP:
+        _SEEN_CHEAP.add(cheap)
+        return _Fingerprint(cheap, None)
     payload = state.model_dump_json(exclude={"board"}).encode("utf-8")
-    return hashlib.blake2b(payload, digest_size=16).digest()
+    return _Fingerprint(cheap, hashlib.blake2b(payload, digest_size=16).digest())
 
 
 # Smallest value gap (values in [0, 1]) that ``choose_root_action`` treats as
@@ -367,7 +435,7 @@ def root_priors(result: SearchResult) -> dict[Key, float] | None:
 
 
 def _decision_fingerprint(
-    state: GameState, decision: DecisionDescriptor, state_fingerprint: bytes | None = None
+    state: GameState, decision: DecisionDescriptor, state_fingerprint: _Fingerprint | None = None
 ) -> tuple[object, ...]:
     """``state_fingerprint``: ``_state_fingerprint(state)`` when already known."""
     request = decision.request
@@ -413,6 +481,7 @@ class _Simulator:
         max_advance_steps: int | None = None,
     ) -> None:
         self.state = state
+        _SEEN_CHEAP.clear()
         # Disposable simulations preserve control flow but never serialize rollback snapshots.
         self.session = GameSession(state, create_rollback_snapshots=False)
         self.our_team = our_team
@@ -565,7 +634,7 @@ class _Simulator:
         # _state_fingerprint(self.state) when it is already known for the state
         # as it is now. Serializing the state is the costliest part of these
         # guards, and consecutive checks often see the same state.
-        known_fingerprint: bytes | None = None
+        known_fingerprint: _Fingerprint | None = None
         while True:
             self._check_advance_budget()
             if action_boundary is not None and resp is None:
@@ -658,7 +727,7 @@ class _Simulator:
                 input_fingerprint = _decision_fingerprint(self.state, decision)
                 # The policy only reads the state; the response is applied by
                 # the next session.advance.
-                known_fingerprint = cast(bytes, input_fingerprint[0])
+                known_fingerprint = cast(_Fingerprint, input_fingerprint[0])
                 self._record_transition("input", decision)
                 if input_fingerprint in seen_environment_inputs:
                     raise self.progression_error("repeated environment input decision", decision)
@@ -748,7 +817,7 @@ class _Simulator:
         seen_decisions: set[tuple[object, ...]] = set()
         # _state_fingerprint(self.state) when already known for the state as it
         # is now (see advance()).
-        known_fingerprint: bytes | None = None
+        known_fingerprint: _Fingerprint | None = None
 
         if decision.kind == "CARD":
             hero = decision.hero
@@ -799,7 +868,7 @@ class _Simulator:
                     fingerprint = _decision_fingerprint(self.state, current)
                     # Choosing the response only reads the state; the next
                     # session.advance applies it.
-                    known_fingerprint = cast(bytes, fingerprint[0])
+                    known_fingerprint = cast(_Fingerprint, fingerprint[0])
                     if fingerprint in seen_decisions:
                         raise self.progression_error(
                             "repeated stable-transition input decision",
@@ -853,7 +922,7 @@ class _Simulator:
                 seen_decisions.add(fingerprint)
                 decisions += 1
                 self._check_advance_budget()
-                before = cast(bytes, fingerprint[0])
+                before = cast(_Fingerprint, fingerprint[0])
                 known_fingerprint = None
                 if self._is_owned_hero(hero):
                     latest_owned_owner = str(hero.id)

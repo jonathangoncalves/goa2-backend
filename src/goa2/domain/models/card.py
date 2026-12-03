@@ -93,6 +93,13 @@ class Card(GameEntity):
         if name == "state" and value != CardState.UNRESOLVED:
             super().__setattr__("initiative_override", None)
 
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Card:
+        # Every field is a scalar except secondary_actions and metadata, which
+        # are filled while validating and never changed in place afterwards,
+        # so a deep copy may share them. Copying the state for dry runs and
+        # search spent most of its time here (docs/ia v50).
+        return self.__copy__()
+
     # -- Masked Values for in-game logic --
     # Use these when resolving game state where hidden info matters.
 

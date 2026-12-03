@@ -78,7 +78,9 @@ def test_unchanged_action_complete_fails_closed_with_diagnostics(monkeypatch) ->
     assert error.pending_request is None
     assert error.stack_depth == 0
     assert error.top_step is None
-    assert error.transition_counts["session_advances"] == 1
+    # The state is serialized only once it repeats (engine._Fingerprint), so
+    # the stall is confirmed on the second unchanged ACTION_COMPLETE.
+    assert error.transition_counts["session_advances"] == 2
 
 
 def test_changing_action_complete_still_hits_advance_transition_bound(monkeypatch) -> None:
@@ -207,7 +209,8 @@ def test_repeated_forced_tree_decision_fails_closed(
     assert raised.value.root_search_plan.schedule_id == LEGACY_SCHEDULE_ID
     assert raised.value.phase == GamePhase.PLANNING.value
     assert raised.value.actor == xargatha.id
-    assert raised.value.transition_counts["forced_decisions"] == 1
+    # Confirmed on the second repeat (see engine._Fingerprint).
+    assert raised.value.transition_counts["forced_decisions"] == 2
     assert wasp.hand
 
 

@@ -29,7 +29,13 @@ import torch
 from automata.scripts.run_native_pool import _source_identity
 from automata.training.native_gen1 import current_gen1_artifact_scope
 from automata.training.native_losses import native_policy_loss, native_stable_value_loss
-from automata.training.native_npz import NpzGame, decision_batch, iter_games, value_batch
+from automata.training.native_npz import (
+    NpzGame,
+    decision_batch,
+    iter_games,
+    stack_rows,
+    value_batch,
+)
 from automata.training.native_trainer import (
     NativeTrainerConfig,
     NativeTrainerInitialization,
@@ -129,13 +135,48 @@ def _load(chunk: _Chunk, winners: dict[Path, str]) -> tuple[str, dict[str, np.nd
     return head, arrays, np.where(red == (winners[path.parent] == "RED"), 1.0, -1.0)
 
 
+def _merge(loaded: list[tuple[str, dict[str, np.ndarray], Any]]) -> tuple[Any, ...]:
+    """Several chunks of one head as one batch, each row keeping its chunk's
+    weight (1/rows; aux: 1/valid rows), so the loss is the sum of the chunk
+    losses. One forward per head instead of per chunk: training was bound by
+    launching small GPU operations, not by computing them (docs/ia v50)."""
+    arrays = stack_rows([chunk for _, chunk, _ in loaded])
+    targets = [target for _, _, target in loaded]
+    if targets[0].ndim == 2:  # policy: pad candidates like the stacked c/* arrays
+        width = max(target.shape[1] for target in targets)
+        targets = [np.pad(target, [(0, 0), (0, width - target.shape[1])]) for target in targets]
+    weights = np.concatenate(
+        [np.full(len(target), 1.0 / len(target), dtype=np.float32) for target in targets]
+    )
+    aux_weights = None
+    if "aux" in arrays:
+        valid = [~np.isnan(chunk["aux"][:, 0]) for _, chunk, _ in loaded]
+        aux_weights = np.concatenate([v / max(int(v.sum()), 1) for v in valid]).astype(np.float32)
+    return arrays, np.concatenate(targets), weights, aux_weights
+
+
 def _losses(
-    model, head, arrays, targets, device, schemas, entropy_weight, aux_head=None, aux_weight=0.0
+    model,
+    head,
+    arrays,
+    targets,
+    device,
+    schemas,
+    entropy_weight,
+    aux_head=None,
+    aux_weight=0.0,
+    row_weights=None,
+    aux_weights=None,
 ):
+    """``row_weights``/``aux_weights`` (from ``_merge``) default to one chunk's."""
     decision_schema, value_schema = schemas
     target = torch.as_tensor(targets, dtype=torch.float32, device=device)
     rows = target.shape[0]
-    weights = torch.full((rows,), 1.0 / rows, device=device)
+    weights = (
+        torch.full((rows,), 1.0 / rows, device=device)
+        if row_weights is None
+        else torch.as_tensor(row_weights, device=device)
+    )
     if head == "policy":
         batch = decision_batch(arrays, decision_schema, device)
         output = model.forward_policy(batch)
@@ -157,7 +198,15 @@ def _losses(
         aux_target = torch.as_tensor(aux, device=device)
         valid = ~torch.isnan(aux_target[:, 0])
         if bool(valid.any()):
-            aux_loss = torch.nn.functional.smooth_l1_loss(aux_head(state[valid]), aux_target[valid])
+            if aux_weights is None:
+                aux_loss = torch.nn.functional.smooth_l1_loss(
+                    aux_head(state[valid]), aux_target[valid]
+                )
+            else:
+                per_row = torch.nn.functional.smooth_l1_loss(
+                    aux_head(state[valid]), aux_target[valid], reduction="none"
+                ).mean(dim=1)
+                aux_loss = (torch.as_tensor(aux_weights, device=device)[valid] * per_row).sum()
             total = total + aux_weight * aux_loss
             aux_value = float(aux_loss.detach())
     return total, float(loss.bce.detach()), correct, aux_value
@@ -349,6 +398,7 @@ def main() -> None:
     )
     queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
     _POLICY["temper"] = args.policy_temper  # training targets only; held out stays as recorded
+
     for step in range(1, args.steps + 1):
         batch_chunks = []
         for name, (chunks, k) in pools.items():
@@ -358,16 +408,32 @@ def main() -> None:
                 queues[name].extend(more)
             batch_chunks += queues[name][:k]
             queues[name] = queues[name][k:]
+        loaded = list(_prefetched(batch_chunks, winners, pool))
         optimizer.zero_grad(set_to_none=True)
-        for head, arrays, targets in _prefetched(batch_chunks, winners, pool):
+        for head in ("policy", "value"):
+            group = [chunk for chunk in loaded if chunk[0] == head]
+            if not group:
+                continue
+            arrays, targets, row_weights, aux_weights = _merge(group)
             loss, value, _, aux = _losses(
-                model, head, arrays, targets, args.device, schemas, 0.0, aux_head, args.aux_weight
+                model,
+                head,
+                arrays,
+                targets,
+                args.device,
+                schemas,
+                0.0,
+                aux_head,
+                args.aux_weight,
+                row_weights=row_weights,
+                aux_weights=aux_weights,
             )
             weight = args.policy_weight if head == "policy" else 1.0
             (weight * loss / len(batch_chunks)).backward()
-            running[head].append(value)
+            # Logged per chunk, as before the merge: the mean of the chunk losses.
+            running[head].append(value / len(group))
             if aux is not None:
-                running.setdefault("aux", []).append(aux)
+                running.setdefault("aux", []).append(aux / len(group))
         torch.nn.utils.clip_grad_norm_(trained, config.max_gradient_norm)
         optimizer.step()
         if step % 100 == 0 or step == args.steps:

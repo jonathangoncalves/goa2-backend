@@ -26,10 +26,13 @@ from goa2.domain.input import InputRequestType
 # v3 (04/12/2026): v2 declared card, effect, marker, token and entity categories
 # with empty vocabularies and only 4 hero names, so the network saw nearly all
 # of them as UNK (docs/ia, "O que a rede enxerga").
-TensorSchemaID = Literal["goa2-tensor-features-v3"]
-TensorSchemaVersion = Literal[3]
-TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v3"
-TENSOR_SCHEMA_VERSION: TensorSchemaVersion = 3
+# v4 (04/12/2026): the numbers sent with a request (a defense's attack value
+# and defense needed) and with each option (an action's value, a card's
+# defense) reach the network; the heuristic decides with them.
+TensorSchemaID = Literal["goa2-tensor-features-v4"]
+TensorSchemaVersion = Literal[4]
+TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v4"
+TENSOR_SCHEMA_VERSION: TensorSchemaVersion = 4
 
 StableValueTensorSchemaID = Literal["goa2-stable-value-tensor-v2"]
 StableValueTensorSchemaVersion = Literal[2]
@@ -598,7 +601,10 @@ def _candidate_schemas() -> tuple[RecordFeatureSchema, ...]:
         _record("FINISH", references=(_r("target_ref", False),), ignored=common_ignored),
         _record("SKIP", references=(_r("target_ref", False),), ignored=common_ignored),
         _record(
-            "CARD", references=(_r("target_ref"),), ignored=(*common_ignored, _i("card_id", raw))
+            "CARD",
+            numeric=(_n("option_defense_value", "FLOAT"), _n("option_base_defense", "FLOAT")),
+            references=(_r("target_ref"),),
+            ignored=(*common_ignored, _i("card_id", raw)),
         ),
         _record(
             "UNIT", references=(_r("target_ref"),), ignored=(*common_ignored, _i("unit_id", raw))
@@ -623,6 +629,7 @@ def _candidate_schemas() -> tuple[RecordFeatureSchema, ...]:
         ),
         _record(
             "ACTION",
+            numeric=(_n("option_value", "FLOAT"),),
             hashed=(_h("action_id", "ACTION"),),
             references=(_r("target_ref", False),),
             ignored=common_ignored,
@@ -641,7 +648,10 @@ def _candidate_schemas() -> tuple[RecordFeatureSchema, ...]:
 def _decision_context_schema() -> RecordFeatureSchema:
     return _record(
         "DECISION_CONTEXT",
-        numeric=(_b("can_skip"),),
+        numeric=(
+            _b("can_skip"),
+            *(_n(name, "FLOAT") for name in ("attack_value", "defense_needed", "minion_modifier")),
+        ),
         categorical=(
             _c("decision_kind", "CARD", "INPUT"),
             _c("input_request_type", *DECISION_CONTEXT_REQUEST_TYPES_V2),
@@ -867,10 +877,13 @@ class TensorFeatureSchema(_Frozen):
 
         candidates: list[VectorizedCandidate] = []
         for candidate in observation.candidates:
-            if training and candidate.features:
-                raise ValueError("undeclared candidate extension fields")
             kind = candidate.candidate_id.kind
             schema = self._require_kind(self._candidate_by_kind, kind, "candidate")
+            if training:
+                declared = {feature.source for feature in schema.numeric}
+                undeclared = {f"option_{key}" for key in candidate.features} - declared
+                if undeclared:
+                    raise ValueError(f"undeclared candidate extension fields: {sorted(undeclared)}")
             source = self._candidate_source(candidate)
             numeric, valid, categorical = self._values(schema, source, training=training)
             references, reference_valid = self._references(schema, source, index_by_ref)
@@ -893,6 +906,7 @@ class TensorFeatureSchema(_Frozen):
                     "input_request_type": observation.input_request_type,
                     "can_skip": observation.can_skip,
                     "semantic_role": observation.semantic_role.value,
+                    **observation.request_numbers,
                 },
                 training=training,
             )
@@ -929,6 +943,7 @@ class TensorFeatureSchema(_Frozen):
             "selection": candidate.selection,
             "target_ref": candidate.target_ref,
             "features": candidate.features,
+            **{f"option_{key}": value for key, value in candidate.features.items()},
         }
 
     @staticmethod

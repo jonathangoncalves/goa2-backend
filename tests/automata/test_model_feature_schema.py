@@ -261,9 +261,9 @@ def _record_schema_fields(record_schema: Any) -> set[str]:
 
 
 def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(schema: Any) -> None:
-    assert schema.schema_version == feature_schema_contracts.TENSOR_SCHEMA_VERSION == 3
+    assert schema.schema_version == feature_schema_contracts.TENSOR_SCHEMA_VERSION == 4
     assert schema.schema_id == feature_schema_contracts.TENSOR_SCHEMA_ID
-    assert schema.schema_id == "goa2-tensor-features-v3"
+    assert schema.schema_id == "goa2-tensor-features-v4"
     assert len(schema.digest) == 64
     assert schema == feature_schema_contracts.TensorFeatureSchema.current()
 
@@ -280,7 +280,7 @@ def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(sc
 
 
 def test_v2_decision_context_vocabularies_are_literal_frozen_snapshots(schema: Any) -> None:
-    assert schema.digest == "4a6afe8fcb2a46d65df7d734825d451f41d2d699fb109bb31d28ca23aa811180"
+    assert schema.digest == "10a4ed0a0131e5157b029fc1f21c8859fe90a6bca804ad5efd9a07f363bc5f35"
     assert set(feature_schema_contracts.DECISION_CONTEXT_REQUEST_TYPES_V2) == {
         item.value for item in InputRequestType
     }
@@ -689,7 +689,9 @@ def test_action_and_option_candidate_ids_have_deterministic_open_world_identity_
         assert vectorized.candidate_ids == tuple(
             candidate.candidate_id for candidate in encoded.candidates
         )
-        return vectorized.candidates[0].numeric
+        # The 64 hashed identity columns; schema v4 put the option's own
+        # numbers (an action's value) before them.
+        return vectorized.candidates[0].numeric[-64:]
 
     golden_vectors = (
         (

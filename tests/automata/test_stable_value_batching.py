@@ -37,7 +37,7 @@ from goa2.engine.phases import resolve_next_action
 from goa2.engine.setup import GameSetup
 
 MAP = str(Path("src/goa2/data/maps/forgotten_island.json"))
-DECISION_DIGEST = "4a6afe8fcb2a46d65df7d734825d451f41d2d699fb109bb31d28ca23aa811180"
+DECISION_DIGEST = "10a4ed0a0131e5157b029fc1f21c8859fe90a6bca804ad5efd9a07f363bc5f35"
 
 
 def _planning_state(*, two_per_team: bool = False):

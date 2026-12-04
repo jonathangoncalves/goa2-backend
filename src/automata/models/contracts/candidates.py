@@ -226,6 +226,9 @@ class DecisionObservation(_Contract[Literal[4]]):
     can_skip: bool
     semantic_role: DecisionSemanticRole
     candidates: tuple[EncodedCandidate, ...]
+    # Numbers the engine sends with the request and the player sees (e.g. a
+    # defense: attack_value, defense_needed); tensor schema v4, docs/ia.
+    request_numbers: dict[str, float] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _valid_decision_observation(self) -> DecisionObservation:

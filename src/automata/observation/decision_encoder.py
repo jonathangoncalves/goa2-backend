@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from typing import Any, Literal, cast
 
 from automata.decision import DecisionDescriptor, classify_decision
@@ -142,6 +142,23 @@ def _refs(
     return cards, units, tiles, entities
 
 
+# Request and option numbers the player's client receives (InputRequest.to_dict)
+# and the heuristic decides with; the network gets them from tensor schema v4.
+REQUEST_NUMBERS = ("attack_value", "defense_needed", "minion_modifier")
+# Per candidate kind: what tensor schema v4 declares for it.
+OPTION_NUMBERS = {"CARD": ("defense_value", "base_defense"), "ACTION": ("value",)}
+
+
+def _numbers(source: Mapping[str, Any], keys: tuple[str, ...]) -> dict[str, float]:
+    return {
+        key: float(value)
+        for key in keys
+        if isinstance(value := source.get(key), (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    }
+
+
 def _input_candidate(
     request_type: InputRequestType,
     option: InputOption,
@@ -197,7 +214,7 @@ def _input_candidate(
         candidate_id=identity,
         selection=selection,
         target_ref=target,
-        features={},
+        features=_numbers(option.metadata, OPTION_NUMBERS.get(identity.kind, ())),
     )
 
 
@@ -332,6 +349,11 @@ def encode_decision(
         can_skip=semantics.can_skip,
         semantic_role=semantics.semantic_role,
         candidates=tuple(candidates),
+        request_numbers=(
+            _numbers(decision.request.context, REQUEST_NUMBERS)
+            if decision.kind == "INPUT" and decision.request is not None
+            else {}
+        ),
     )
 
 

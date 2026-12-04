@@ -18,6 +18,12 @@ from automata.training.native_generation import (
 )
 
 
+def _kind(name: str) -> int:
+    from automata.models.shared_encoder.schema import TensorFeatureSchema
+
+    return [r.kind for r in TensorFeatureSchema.current().candidates].index(name)
+
+
 def test_a_heuristic_game_records_one_hot_picks_moves_and_aux_targets(tmp_path) -> None:  # type: ignore[no-untyped-def]
     register_all_effects()
     game = NativeGenerationGame(
@@ -48,6 +54,20 @@ def test_a_heuristic_game_records_one_hot_picks_moves_and_aux_targets(tmp_path) 
     assert np.allclose(targets.sum(axis=1), 1.0)
     assert set(np.unique(targets)) <= {0.0, 1.0}  # the heuristic's own pick, one-hot
     assert (mask.sum(axis=1) >= 2).all()  # forced moves are not recorded
+
+    # Schema v4: the numbers sent with a request and with each option arrive.
+    from automata.models.shared_encoder.schema import TensorFeatureSchema
+
+    schema = TensorFeatureSchema.current()
+    context = [f.source for f in schema.decision_context.numeric]
+    chunks = [np.load(path) for path in sorted(directory.glob("policy-*.npz"))]
+    context_valid = np.concatenate([c["d/numeric_valid"][:, 0, :] for c in chunks])
+    for name in ("attack_value", "defense_needed"):
+        assert context_valid[:, context.index(name)].any(), f"no decision carried {name}"
+    action_value = np.concatenate(
+        [c["c/numeric_valid"][..., 0][c["c/kind_indices"] == _kind("ACTION")] for c in chunks]
+    )
+    assert action_value.any(), "no action option carried its value"
 
     aux = np.concatenate(_aux_targets(directory))
     assert aux.shape == (meta["value_rows"], 7)

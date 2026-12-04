@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from automata.scripts.train_gen1_npz import AUX_SCALE, _aux_targets
+from automata.scripts.train_gen1_npz import AUX_SCALE, _aux_targets, _schema_index
 
 
 def _rows(round_, viewer, own_life, enemy_life, own_gold, ally_minions, lane):
@@ -19,9 +19,11 @@ def _rows(round_, viewer, own_life, enemy_life, own_gold, ally_minions, lane):
     units[:, 1] = [4, 4, 4, 5]  # ALLY x3, ENEMY x1
     unit_num[:ally_minions, 3] = 1.0  # positioned allies
     unit_num[3, 3] = 1.0
-    hero = np.zeros((2, 3), np.int64)
-    hero[:, 2] = [4, 4]
-    hero[viewer, 2] = 3  # SELF
+    # Layout from the schema, as the trainer reads it (v3 dropped a hero column).
+    relation = _schema_index("HERO", "relation")
+    hero = np.zeros((2, relation + 1), np.int64)
+    hero[:, relation] = _schema_index("HERO", "relation", "ENEMY")
+    hero[viewer, relation] = _schema_index("HERO", "relation", "SELF")
     return {
         "t/TEAM/numeric": team,
         "t/TEAM/categorical": np.asarray([[3], [4]]),  # OWN, ENEMY

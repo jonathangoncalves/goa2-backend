@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v70 · 04/12** — Segunda rede do degrau 1: carta 72% (perto do teto), defesa parada em 54%; tabela v4 leva à rede os números da pergunta (valor do ataque, defesa de cada carta, valor de cada ação); geração h2 e treinos do fim de semana (→ O que a rede enxerga, Treinos e resultados, Geração de partidas).
 - **v69 · 04/12** — Ideias para quando o modelo estiver sólido: jogar contra ele, níveis de dificuldade e chance de vitória ao vivo (→ Para quando tivermos um modelo sólido).
 - **v68 · 04/12** — Primeira rede do degrau 1: imita a regra de bolso em 72% (teto ~79%), acerta quem ganha em 78%; escolha de carta ainda em 52% (→ Treinos e resultados).
 - **v67 · 04/12** — Suas decisões das 14h30: apagar as partidas antigas quando o degrau 1 for aprovado; relações entre unidades só depois do treino (→ Decisões do Jonathan).
@@ -194,10 +195,24 @@ A rede perde para "sempre a 1ª opção" em quase todo tipo, e na carta do plane
 - Teste permanente `tests/automata/test_encoding_coverage.py` (roda em ~20 s): joga partidas da regra de bolso com os 32 heróis e falha se algum valor real chegar como "desconhecido" ou se algum campo ficar sempre igual (fora de uma lista explícita de exceções).
 - A v3 não deixou a gravação mais lenta (→ Velocidade).
 
+### Tabela v4: os números da pergunta (04/12, `4118a3b`)
+
+O motor manda, junto com cada pergunta, números que o jogador vê no site e que a regra de bolso usa para decidir, mas a tradução descartava. Levantamento em 16 partidas:
+
+| Pergunta | O que vem junto | Agora a rede recebe |
+|---|---|---|
+| Defesa (carta ou passar) | valor do ataque, defesa necessária, modificador dos lacaios; para cada carta, a defesa já com bônus e a defesa impressa | tudo |
+| Escolher a ação | para cada ação, o valor já calculado (com itens e efeitos) | o valor (o tipo já vinha) |
+| Escolher casa | as coordenadas | já vinha |
+| As outras | nada além das opções | — |
+
+Motivo: a defesa ficou em ~54% com as duas redes da v3 (teto ~96%), mesmo com 2,7× mais partidas, enquanto a escolha de carta subiu de 52% para 72%. Sem o valor do ataque a rede não sabe quanto precisa segurar. O teste do degrau 1 confere que esses números chegam preenchidos numa partida de verdade.
+
 ### O que ainda fica de fora
 
 - Nas relações entre duas unidades, os campos distância por caminho, caminho existe, linha de visão, "alcança", "ameaça" e "protege" nunca são calculados: chegam sempre vazios, desde o fork. Calcular custa velocidade (um caminho por par de unidades). Decidir depois.
 - O texto da carta; a ligação do efeito à casa ou unidade de onde ele veio; os dados próprios de cada herói (*adapter features*).
+- O que a regra de bolso **calcula** para escolher a carta e a rede não recebe pronto: os valores da carta com os bônus de itens e efeitos, a distância real até o inimigo contornando obstáculos e o ensaio "esta carta tem alvo legal agora?". A rede tem de deduzir isso do tabuleiro. É da mesma família das relações acima; decidir com você depois dos treinos da h2.
 
 ### Histórico curto da tradução
 
@@ -263,7 +278,8 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 | g4 | 01/12, desde 9h24 | 3.547 | 18 heróis; 8 simulações | PC e Mac |
 | g5p | 02/12 02h34 até 03/12 | 629 no treino de 02/12 à noite (total final não anotado) | 8 simulações + gabarito de 4 simulações por opção, pareado, β 5, em 25% das decisões; professor `all-g3-aux` | ~38 por hora nas duas; PC 13 núcleos (seeds 5000+), Mac 10 (seeds 500000+) |
 | g6 | 03/12 16h30 (Mac) e 17h47 (PC) até 04/12 11h25 | 293 (PC 145, Mac 148) | primeira com o bot que lê as cartas e o motor mais rápido; gabarito de 16 simulações por opção, pareado, β 10, em 25% das decisões; professor `all-g3-aux`; código `76455d5` | ~14 por hora nas duas; Mac 10 processos (seeds 600000+), PC 15 (seeds 6000+) |
-| h1 (degrau 1) | 04/12, desde 12h35 | em andamento | regra de bolso contra regra de bolso (com as dicas do bot ao vivo), tabela v3, código `77b2069`; grava a escolha da regra de bolso em cada decisão com 2+ opções, quem ganha em cada fronteira e a lista de lances | Mac 10 processos (seeds 800000+, ~450 por hora); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 100000+); `runs/gen1/h1/train` |
+| h2 (degrau 1, tabela v4) | 04/12, desde 19h35 | em andamento | igual à h1, com a tabela v4; código `4118a3b` | Mac 10 processos (seeds 820000+, até 20.000 partidas, ~48 GB lá); PC 15 com os 16 núcleos (trava do dia desligada no fim de semana, seeds 120000+); `runs/gen1/h2/train` |
+| h1 (degrau 1) | 04/12, 12h35 até 19h30 | 7.204 | regra de bolso contra regra de bolso (com as dicas do bot ao vivo), tabela v3, código `77b2069`; grava a escolha da regra de bolso em cada decisão com 2+ opções, quem ganha em cada fronteira e a lista de lances | Mac 10 processos (seeds 800000+, ~450 por hora); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 100000+); `runs/gen1/h1/train` |
 | g7 | 04/12 11h27 até 12h00 | 15 | o bot da g6, sem gabarito; código `442c2ff` (com as otimizações de 04/12) | Mac 10 processos (seeds 700000+); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 70000+) |
 
 - **g5p:** `--teacher-fraction 0.25 --teacher-sims 4 --teacher-beta 5 --teacher-paired`. No teste com 10% das decisões com gabarito, uma partida 3v3 levou 20 min (normal: 4–6) e deu 64 linhas de gabarito; a jogada favorita levou em média 57% do peso, contra 33% de uma divisão igual (no gabarito antigo, de visitas, 32% contra 31%). Na produção, ~130 linhas por partida, ~5 mil por hora, ~25 mil numa noite. Logs: `runs/gen1/g5p-linux.log` e, no Mac, `~/goa2-selfplay/mac-g5p.log`. Parada em 03/12, aqui e no Mac: não adiantava gerar partidas com um bot que não lia as cartas (→ Bot ao vivo).
@@ -381,7 +397,22 @@ Imitação por tipo de decisão, ao lado do acaso, da regra boba "sempre a 1ª o
 | Escolher carta (outros pedidos) | 1.067 | 2,7 | 73,2% | 40,7% | 100% | (ordem) |
 | Total | 54.975 | 7,4 | **72,4%** | 30,8% | 54,3% | ~79% |
 
-**Leitura:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). Teste em andamento: a segunda rede (`h1-b-model`) com 2,7× mais partidas e o mesmo número de passadas, conferida nas mesmas 154. Se subir, faltavam partidas e treino; se não, falta informação para esses tipos.
+**Segunda rede (`h1-b-model`):** mesma receita, 4.214 partidas (2,7×), 8.000 passos (~as mesmas passadas), conferida nas mesmas 154 separadas. Erro das jogadas 0,61 → **0,44**; quem ganha 77,9% → **78,5%** (erro 0,490 → 0,452).
+
+| Tipo | h1-a | **h1-b** | Teto |
+|---|---|---|---|
+| Escolher a ação da carta | 94,0% | **97,0%** | 99,8% |
+| Escolher a carta (planejamento) | 51,7% | **71,5%** | 78,7% |
+| Escolher casa | 75,1% | **80,5%** | (ordem) |
+| Carta ou passar (defesa) | 55,3% | 53,7% | 96,2% |
+| Escolher unidade | 60,9% | 60,7% | 50,8% |
+| Escolher carta (outros pedidos) | 73,2% | 70,7% | (ordem; "sempre a 1ª" dá 100%) |
+| Renascer em qual casa | 43,8% | 54,7% | 72,7% |
+| Total | 72,4% | **80,2%** | ~79% |
+
+Mais partidas resolveram a escolha de carta (perto do teto) e a de casa. A defesa não se mexeu: faltava informação, não partida, e a v4 corrige. Em "escolher carta (outros pedidos)" a regra de bolso pega sempre a 1ª da lista em caso de empate, e a rede não vê a posição na lista; não vale como sinal de leitura do jogo.
+
+**Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 
 > Daqui para baixo, tudo foi medido com a tradução cega (→ O que a rede enxerga). Vale como história e para comparar entre si, não como limite da rede.
 
@@ -755,6 +786,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 04/12 | As partidas antigas (g0 a g7, tabela cega) são apagadas quando o degrau 1 for aprovado (seu ok às 14h30). Ficam as redes já treinadas e o código do bot ao vivo. |
 | 04/12 | O bot ao vivo segue com a `policy-exp-c` até uma rede nova vencê-la. |
 | 04/12 | Relações entre unidades (caminho, linha de visão, ameaça): decidir depois do resultado do primeiro treino do degrau 1 ("antes do treino está cedo para dizer"), porque custam velocidade. |
+| 04/12 | Trava de núcleos desligada no fim de semana (sexta 19h20): 100% para a geração até você avisar que voltou a trabalhar. |
 
 ## Para quando tivermos um modelo sólido
 

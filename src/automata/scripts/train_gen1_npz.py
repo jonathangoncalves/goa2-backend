@@ -59,7 +59,23 @@ AUX_NAMES = (
 AUX_SCALE = np.asarray([1.0, 1.0, 4.0, 4.0, 2.0, 2.0, 0.5], dtype=np.float32)  # ~unit spread
 _AUX = {"on": False}
 _POLICY = {"temper": 1.0}  # targets ** temper, renormalized (sharper or flatter)
-_OWN, _ENEMY, _SELF, _ALLY, _MINION = 3, 4, 3, 4, 5  # vocabulary indices in the value schema
+
+
+@functools.cache
+def _schema_index(kind: str, source: str, value: str | None = None) -> int:
+    """Column of ``source`` in ``kind``'s numeric or categorical table of the
+    stable-value schema, or the vocabulary index of ``value`` in it. Looked up
+    by name: schema v3 dropped a hero column and a hard-coded index broke (04/12)."""
+    from automata.models.shared_encoder.schema import StableValueTensorSchema
+
+    record = next(r for r in StableValueTensorSchema.current().tokens if r.kind == kind)
+    if value is not None:
+        feature = next(f for f in record.categorical if f.source == source)
+        return feature.index_of[value]
+    numeric = [f.source for f in record.numeric]
+    if source in numeric:
+        return numeric.index(source)
+    return [f.source for f in record.categorical].index(source)
 
 
 @functools.cache
@@ -74,24 +90,40 @@ def _aux_targets(game_dir: Path) -> tuple[np.ndarray, ...]:
     for index in range(int(meta["value_chunks"])):
         with np.load(game_dir / f"value-{index:05d}.npz") as z:
             parts["team"].append(z["t/TEAM/numeric"])
-            parts["rel"].append(z["t/TEAM/categorical"][..., 0])
-            parts["lane"].append(z["t/LANE/numeric"][:, 0, 2])
-            parts["round"].append(z["t/GLOBAL/numeric"][:, 0, 0])
+            parts["rel"].append(z["t/TEAM/categorical"][..., _schema_index("TEAM", "relation")])
+            lane = _schema_index("LANE", "signed_battle_zone_advantage")
+            parts["lane"].append(z["t/LANE/numeric"][:, 0, lane])
+            parts["round"].append(z["t/GLOBAL/numeric"][:, 0, _schema_index("GLOBAL", "round")])
             parts["unit"].append(z["t/UNIT/categorical"])
-            parts["pos"].append(z["t/UNIT/numeric"][..., 3])
-            parts["hero"].append(z["t/HERO/categorical"][..., 2])
+            parts["pos"].append(z["t/UNIT/numeric"][..., _schema_index("UNIT", "is_positioned")])
+            parts["hero"].append(z["t/HERO/categorical"][..., _schema_index("HERO", "relation")])
             sizes.append(len(z["red"]))
     p = {key: np.concatenate(value) for key, value in parts.items()}
     rows = np.arange(len(p["round"]))
-    own = p["team"][rows, (p["rel"] == _OWN).argmax(1)]
-    enemy = p["team"][rows, (p["rel"] == _ENEMY).argmax(1)]
-    minion = (p["unit"][..., 0] == _MINION) & (p["pos"] > 0)
-    ally_minions = (minion & (p["unit"][..., 1] == _ALLY)).sum(1)
-    enemy_minions = (minion & (p["unit"][..., 1] != _ALLY)).sum(1)
+    own = p["team"][rows, (p["rel"] == _schema_index("TEAM", "relation", "OWN")).argmax(1)]
+    enemy = p["team"][rows, (p["rel"] == _schema_index("TEAM", "relation", "ENEMY")).argmax(1)]
+    unit_type, unit_relation = _schema_index("UNIT", "unit_type"), _schema_index("UNIT", "relation")
+    minion = (p["unit"][..., unit_type] == _schema_index("UNIT", "unit_type", "MINION")) & (
+        p["pos"] > 0
+    )
+    ally = p["unit"][..., unit_relation] == _schema_index("UNIT", "relation", "ALLY")
+    ally_minions = (minion & ally).sum(1)
+    enemy_minions = (minion & ~ally).sum(1)
+    lives, gold = _schema_index("TEAM", "life_counters"), _schema_index("TEAM", "total_gold")
     feats = np.stack(
-        [own[:, 0], enemy[:, 0], own[:, 6], enemy[:, 6], ally_minions, enemy_minions, p["lane"]], 1
+        [
+            own[:, lives],
+            enemy[:, lives],
+            own[:, gold],
+            enemy[:, gold],
+            ally_minions,
+            enemy_minions,
+            p["lane"],
+        ],
+        1,
     ).astype(np.float32)
-    viewer = (p["hero"] == _SELF).argmax(1)  # the viewer's position among the hero tokens
+    # The viewer's position among the hero tokens.
+    viewer = (p["hero"] == _schema_index("HERO", "relation", "SELF")).argmax(1)
     out = np.full(feats.shape, np.nan, dtype=np.float32)
     for i in rows:
         later = np.nonzero((viewer == viewer[i]) & (p["round"] == p["round"][i] + 1) & (rows > i))[

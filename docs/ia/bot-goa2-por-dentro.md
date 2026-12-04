@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v69 · 04/12** — Ideias para quando o modelo estiver sólido: jogar contra ele, níveis de dificuldade e chance de vitória ao vivo (→ Para quando tivermos um modelo sólido).
 - **v68 · 04/12** — Primeira rede do degrau 1: imita a regra de bolso em 72% (teto ~79%), acerta quem ganha em 78%; escolha de carta ainda em 52% (→ Treinos e resultados).
 - **v67 · 04/12** — Suas decisões das 14h30: apagar as partidas antigas quando o degrau 1 for aprovado; relações entre unidades só depois do treino (→ Decisões do Jonathan).
 - **v66 · 04/12** — Mais duas suposições escondidas achadas e corrigidas: coluna fixa no treino e página de acompanhamento cega para a h1 (→ Como evitamos falhas silenciosas).
@@ -754,6 +755,42 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 04/12 | As partidas antigas (g0 a g7, tabela cega) são apagadas quando o degrau 1 for aprovado (seu ok às 14h30). Ficam as redes já treinadas e o código do bot ao vivo. |
 | 04/12 | O bot ao vivo segue com a `policy-exp-c` até uma rede nova vencê-la. |
 | 04/12 | Relações entre unidades (caminho, linha de visão, ameaça): decidir depois do resultado do primeiro treino do degrau 1 ("antes do treino está cedo para dizer"), porque custam velocidade. |
+
+## Para quando tivermos um modelo sólido
+
+Ideias combinadas com você em 04/12, para depois que uma rede passar nos degraus e ganhar do bot de referência na arena. Nada disso existe ainda; são funções novas no servidor e no site.
+
+### Jogar contra o modelo
+
+A rede pode jogar de dois jeitos:
+
+- **Só por intuição:** olha a mesa e escolhe a jogada que acha melhor, sem simular. Responde na hora, mas é mais fraca.
+- **Dentro da busca:** sugere quais jogadas examinar e avalia quem está ganhando no fim de cada simulação. Mais forte, leva os segundos de pensar. É o que o bot híbrido do servidor 8018 já faz, por enquanto só com a parte de "quem ganha".
+
+Trocar o bot do servidor só vale quando a rede nova ganhar do bot atual na arena. A rede do degrau 1 imita a regra de bolso e jogaria como ela.
+
+### Níveis de dificuldade
+
+| Botão | Mais fácil | Mais difícil |
+|---|---|---|
+| Tempo para pensar | 1 simulação por lance (só intuição) | dezenas de simulações |
+| "Temperatura" | sorteia entre as jogadas boas: às vezes a 2ª ou a 3ª melhor | sempre a melhor |
+| Qual rede | uma geração mais antiga e mais fraca | a mais recente |
+
+A temperatura costuma dar um bot fácil que erra como gente: escolhe uma jogada razoável, não uma absurda. O difícil é **calibrar** os níveis, isto é, saber que o "nível 3" equivale a um jogador médio do grupo. Ideia: tratar cada nível de bot como um jogador no ranking do Guardzin e ver onde ele fica depois de algumas partidas contra o grupo.
+
+### Chance de vitória durante uma partida real
+
+A parte de "quem ganha" da rede diz, a cada momento, a chance de cada time (na primeira rede do degrau 1: acerta quem ganha em 78% das posições). Usos:
+
+- **Barra de chance no jogo**, atualizada a cada turno. É a mais barata, porque só usa a parte de "quem ganha", que já funciona bem.
+- **Análise de replay:** apontar os lances que mais mudaram a chance, por exemplo "a partida virou no R3T2".
+
+Cuidados:
+
+- A rede respeita a informação escondida: calcula pelo olhar de um jogador, com a mão dele e sem a dos adversários. Para quem assiste, fazer a conta pelo olhar de cada time, ou só com o que é público.
+- Ela aprende com partidas de bot. Antes de confiar nela em partidas de gente, conferir nas partidas reais do grupo, que o servidor já grava como replay.
+- No começo do jogo quase tudo está em aberto, e é natural a chance ficar perto de 50%; ela acerta mais perto do fim.
 
 ## Como o bot funciona
 

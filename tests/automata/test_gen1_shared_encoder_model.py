@@ -158,7 +158,7 @@ def test_config_has_pinned_identity_and_strict_validation(
         "decision_schema_id": "goa2-tensor-features-v1",
         "decision_schema_version": 1,
         "stable_value_schema_id": "other-value-schema",
-        "stable_value_schema_version": 2,
+        "stable_value_schema_version": 1,
     }
     for field, value in invalid_identity.items():
         with pytest.raises(ValueError, match="identity"):

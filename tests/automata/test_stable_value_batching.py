@@ -37,7 +37,7 @@ from goa2.engine.phases import resolve_next_action
 from goa2.engine.setup import GameSetup
 
 MAP = str(Path("src/goa2/data/maps/forgotten_island.json"))
-LEGACY_DIGEST = "608ea298bfbe9b6b751b0a756e2b8ffd87098a5012804f1beaf7d6d1c79ab933"
+DECISION_DIGEST = "4a6afe8fcb2a46d65df7d734825d451f41d2d699fb109bb31d28ca23aa811180"
 
 
 def _planning_state(*, two_per_team: bool = False):
@@ -94,13 +94,13 @@ def test_value_schema_is_distinct_pinned_and_leaves_released_decision_schema_unc
     decision = TensorFeatureSchema.current()
     value = StableValueTensorSchema.current()
 
-    assert decision.digest == LEGACY_DIGEST
-    assert value.schema_id == "goa2-stable-value-tensor-v1"
-    assert value.schema_version == 1
+    assert decision.digest == DECISION_DIGEST
+    assert value.schema_id == "goa2-stable-value-tensor-v2"
+    assert value.schema_version == 2
     assert value.observation_schema_version == 1
     assert value.graph_observation_schema_version == 2
     assert value.digest == STABLE_VALUE_TENSOR_SCHEMA_DIGEST
-    assert value.digest == "1be2af48315e64fb02425905e0bb873e490b6b8d2ba1b150dacabb9f0944b4cd"
+    assert value.digest == "b8b0da8296e05b1b71d2e54c6597c74ad7279a117a64016ab99eb12ac435ee6c"
     assert value.digest != decision.digest
     assert value.tokens == decision.tokens
     assert value.relationships == decision.relationships

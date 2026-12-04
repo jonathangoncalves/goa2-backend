@@ -41,12 +41,18 @@ from automata.training.move_value_teacher import MoveValueTeacherSpec
 from automata.training.native_generation import (
     NativeGenerationConfig,
     NativeGenerationGame,
+    generate_heuristic_npz_game,
     generate_npz_game,
 )
 from automata.training.native_splits import NativeSeedRange, NativeSplitConfig
 
 _Job = tuple[
-    NativeGenerationGame, NativeGenerationConfig, Path, str | None, MoveValueTeacherSpec | None
+    NativeGenerationGame,
+    NativeGenerationConfig,
+    Path,
+    str | None,
+    MoveValueTeacherSpec | None,
+    bool,
 ]
 
 
@@ -58,7 +64,7 @@ def _play(job: _Job) -> str:
     torch.set_num_threads(1)
     # Every hero module, test fixtures included: the canonical Gen1 scope counts them.
     register_all_effects()
-    game, config, directory, parent, teacher = job
+    game, config, directory, parent, teacher, heuristic = job
     started = time.perf_counter()
     meta = {
         "red": list(game.red_composition),
@@ -66,10 +72,20 @@ def _play(job: _Job) -> str:
         "split": game.seed_purpose,
         "world_seed": game.world_seed,
     }
-    result = generate_npz_game(
-        game, config, directory, parent_artifact_path=parent, meta=meta, teacher=teacher
-    )
-    outcome = result.outcome
+    if heuristic:
+        outcome = generate_heuristic_npz_game(
+            game,
+            directory,
+            generation_id=config.generation_id,
+            source_revision=config.source_revision,
+            dirty_tree_hash=config.dirty_tree_hash,
+            meta=meta,
+            max_rounds=config.max_rounds or 40,
+        )
+    else:
+        outcome = generate_npz_game(
+            game, config, directory, parent_artifact_path=parent, meta=meta, teacher=teacher
+        ).outcome
     return (
         f"{directory.parent.name}/{directory.name}: {outcome.reason} "
         f"{outcome.winner_side or '-'} in {outcome.rounds} rounds, "
@@ -123,6 +139,11 @@ def main() -> None:
         help="sample moves from the visits only up to this round, then play the best (0: always)",
     )
     parser.add_argument("--namespace", default="gen1-npz-v1")
+    parser.add_argument(
+        "--heuristic",
+        action="store_true",
+        help="degrau 1: heuristic vs heuristic, policy rows = the heuristic's pick, no search",
+    )
     parser.add_argument("--parent", help="Gen1 artifact that guides the search")
     parser.add_argument("--parent-digest", help="its model digest (required with --parent)")
     parser.add_argument("--teacher-model", help="Gen1 artifact whose value scores moves")
@@ -180,7 +201,7 @@ def main() -> None:
         explore_rounds=args.explore_rounds or None,
     )
     jobs: list[_Job] = [
-        (game, config, directory, args.parent, teacher)
+        (game, config, directory, args.parent, teacher, args.heuristic)
         for game, directory in _games(args)
         if not directory.exists()
     ]

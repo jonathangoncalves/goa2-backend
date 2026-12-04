@@ -119,6 +119,9 @@ TOKEN_FIELDS = {
         "primary_action",
         "primary_action_value",
         "secondary_actions",
+        "secondary_attack",
+        "secondary_defense",
+        "secondary_movement",
         "effect_id",
         "effect_text",
         "initiative",
@@ -142,6 +145,9 @@ TOKEN_FIELDS = {
         "split_axis",
         "split_value",
         "named_color",
+        "scope_shape",
+        "scope_affects",
+        "scope_range",
     },
     "MARKER": {"marker_type", "target_ref", "source_ref", "value"},
     "TOKEN": {
@@ -255,9 +261,9 @@ def _record_schema_fields(record_schema: Any) -> set[str]:
 
 
 def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(schema: Any) -> None:
-    assert schema.schema_version == feature_schema_contracts.TENSOR_SCHEMA_VERSION == 2
+    assert schema.schema_version == feature_schema_contracts.TENSOR_SCHEMA_VERSION == 3
     assert schema.schema_id == feature_schema_contracts.TENSOR_SCHEMA_ID
-    assert schema.schema_id == "goa2-tensor-features-v2"
+    assert schema.schema_id == "goa2-tensor-features-v3"
     assert len(schema.digest) == 64
     assert schema == feature_schema_contracts.TensorFeatureSchema.current()
 
@@ -274,7 +280,7 @@ def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(sc
 
 
 def test_v2_decision_context_vocabularies_are_literal_frozen_snapshots(schema: Any) -> None:
-    assert schema.digest == "608ea298bfbe9b6b751b0a756e2b8ffd87098a5012804f1beaf7d6d1c79ab933"
+    assert schema.digest == "4a6afe8fcb2a46d65df7d734825d451f41d2d699fb109bb31d28ca23aa811180"
     assert set(feature_schema_contracts.DECISION_CONTEXT_REQUEST_TYPES_V2) == {
         item.value for item in InputRequestType
     }

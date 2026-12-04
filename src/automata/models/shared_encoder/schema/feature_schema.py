@@ -20,19 +20,23 @@ from automata.models.contracts import (
     StableValueObservation,
     Viewer,
 )
+from automata.models.shared_encoder.schema import vocabulary_v3 as V3
 from goa2.domain.input import InputRequestType
 
-TensorSchemaID = Literal["goa2-tensor-features-v2"]
-TensorSchemaVersion = Literal[2]
-TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v2"
-TENSOR_SCHEMA_VERSION: TensorSchemaVersion = 2
+# v3 (04/12/2026): v2 declared card, effect, marker, token and entity categories
+# with empty vocabularies and only 4 hero names, so the network saw nearly all
+# of them as UNK (docs/ia, "O que a rede enxerga").
+TensorSchemaID = Literal["goa2-tensor-features-v3"]
+TensorSchemaVersion = Literal[3]
+TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v3"
+TENSOR_SCHEMA_VERSION: TensorSchemaVersion = 3
 
-StableValueTensorSchemaID = Literal["goa2-stable-value-tensor-v1"]
-StableValueTensorSchemaVersion = Literal[1]
-STABLE_VALUE_TENSOR_SCHEMA_ID: StableValueTensorSchemaID = "goa2-stable-value-tensor-v1"
-STABLE_VALUE_TENSOR_SCHEMA_VERSION: StableValueTensorSchemaVersion = 1
+StableValueTensorSchemaID = Literal["goa2-stable-value-tensor-v2"]
+StableValueTensorSchemaVersion = Literal[2]
+STABLE_VALUE_TENSOR_SCHEMA_ID: StableValueTensorSchemaID = "goa2-stable-value-tensor-v2"
+STABLE_VALUE_TENSOR_SCHEMA_VERSION: StableValueTensorSchemaVersion = 2
 STABLE_VALUE_TENSOR_SCHEMA_DIGEST = (
-    "1be2af48315e64fb02425905e0bb873e490b6b8d2ba1b150dacabb9f0944b4cd"
+    "b8b0da8296e05b1b71d2e54c6597c74ad7279a117a64016ab99eb12ac435ee6c"
 )
 
 _RESERVED = ("PAD", "UNK", "MISSING")
@@ -139,6 +143,12 @@ class CategoricalFeature(_Frozen):
     source: str = Field(min_length=1)
     vocabulary: tuple[str, ...]
     policy: Literal["DIRECT"] = "DIRECT"
+
+    @cached_property
+    def index_of(self) -> dict[str, int]:
+        # Card effect ids made the vocabularies long (v3); a tuple scan per value
+        # would grow with them.
+        return {value: index for index, value in enumerate(self.vocabulary)}
 
     @model_validator(mode="after")
     def _valid_vocabulary(self) -> CategoricalFeature:
@@ -337,15 +347,9 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
                 )
             ),
             categorical=(
-                _c(
-                    "map_id",
-                    "forgotten_island",
-                    "narrow_passages",
-                    "across_the_river",
-                    "vexing_cliffs",
-                ),
-                _c("game_type", "QUICK", "STANDARD"),
-                _c("phase", "SETUP", "PLANNING", "RESOLUTION", "END"),
+                _c("map_id", *V3.MAP_IDS_V3),
+                _c("game_type", *V3.GAME_TYPES_V3),
+                _c("phase", *V3.GAME_PHASES_V3),
                 _c("tie_breaker_team", "RED", "BLUE"),
             ),
         ),
@@ -383,12 +387,12 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
                 _b("is_acting_piece"),
             ),
             categorical=(
-                _c("name", "Razzle", "Wasp", "Arien", "Brogan"),
-                _c("title"),
+                _c("name", *V3.HERO_NAMES_V3),
                 _c("relation", "SELF", "ALLY", "ENEMY", "PUBLIC"),
             ),
             references=(_r("team_ref"),),
             ignored=(
+                _i("title", "Duplicated by the hero name."),
                 _i("hero_id", raw_id),
                 _i("team_id", raw_id),
                 _i(
@@ -435,7 +439,7 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
             categorical=(
                 _c("unit_type", "HERO", "HERO_PIECE", "MINION"),
                 _c("relation", "SELF", "ALLY", "ENEMY", "PUBLIC"),
-                _c("minion_type", "MELEE", "RANGED"),
+                _c("minion_type", *V3.MINION_TYPES_V3),
             ),
             references=(
                 _r("owner_ref"),
@@ -450,7 +454,9 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
             numeric=(
                 _n("count"),
                 _n("primary_action_value"),
-                _n("secondary_actions", policy="COUNT"),
+                _n("secondary_attack"),
+                _n("secondary_defense"),
+                _n("secondary_movement"),
                 _n("initiative"),
                 _b("is_facedown"),
                 _b("is_ranged"),
@@ -459,23 +465,25 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
                 _b("is_active"),
                 _n("spell_rank"),
             ),
-            categorical=tuple(
-                _c(name)
-                for name in (
-                    "area",
-                    "visibility",
-                    "name",
-                    "image_id",
-                    "tier",
-                    "color",
-                    "primary_action",
-                    "effect_id",
-                    "state",
-                    "item",
-                )
+            categorical=(
+                _c("area", *V3.CARD_AREAS_V3),
+                _c("visibility", *V3.CARD_VISIBILITY_V3),
+                _c("tier", *V3.CARD_TIERS_V3),
+                _c("color", *V3.CARD_COLORS_V3),
+                _c("primary_action", *V3.ACTION_TYPES_V3),
+                _c("effect_id", *V3.CARD_EFFECT_IDS_V3),
+                _c("state", *V3.CARD_STATES_V3),
+                _c("item", *V3.STAT_TYPES_V3),
             ),
             references=(_r("owner_ref"),),
             ignored=(
+                _i("name", "Duplicated by the card effect id."),
+                _i("image_id", "Duplicated by color and tier."),
+                _i(
+                    "secondary_actions",
+                    "Encoded as secondary_attack/defense/movement; Hold, Fast Travel and "
+                    "Clear follow from the card's other actions.",
+                ),
                 _i("card_id", raw_id),
                 _i("effect_text", "Free-form display text is not a stable model identity."),
             ),
@@ -486,41 +494,45 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
                 _b("is_active"),
                 _n("stat_value", "FLOAT"),
                 _n("split_value", "FLOAT"),
+                _n("scope_range"),
             ),
             categorical=(
-                _c("effect_type"),
+                _c("effect_type", *V3.EFFECT_TYPES_V3),
                 _c("duration", "THIS_TURN", "NEXT_TURN", "THIS_ROUND", "PASSIVE"),
-                _c("stat_type"),
-                _c("split_axis"),
-                _c("named_color"),
+                _c("stat_type", *V3.STAT_TYPES_V3),
+                _c("split_axis", *V3.SPLIT_AXES_V3),
+                _c("named_color", *V3.CARD_COLORS_V3),
+                _c("scope_shape", *V3.EFFECT_SHAPES_V3),
+                _c("scope_affects", *V3.EFFECT_AFFECTS_V3),
             ),
             ignored=(
                 _i("effect_id", raw_id),
                 _i(
                     "scope",
-                    "Structured effect scope needs separately declared shape, range, and target semantics.",
+                    "Encoded as scope_shape/scope_affects/scope_range; the origin is not "
+                    "linked to a tile or unit yet.",
                 ),
             ),
         ),
         _record(
             "MARKER",
             numeric=(_n("value", "FLOAT"),),
-            categorical=(_c("marker_type"),),
+            categorical=(_c("marker_type", *V3.MARKER_TYPES_V3),),
             references=(_r("target_ref", False), _r("source_ref", False)),
         ),
         _record(
             "TOKEN",
             numeric=(_b("is_facedown"), _b("is_passable")),
-            categorical=(_c("name"), _c("token_type")),
+            categorical=(_c("token_type", *V3.TOKEN_TYPES_V3),),
             references=(_r("owner_ref", False), _r("tile_ref")),
-            ignored=(_i("entity_id", raw_id),),
+            ignored=(_i("name", "Duplicated by the token type."), _i("entity_id", raw_id)),
         ),
         _record(
             "ENTITY",
             numeric=(_b("is_obstacle"),),
-            categorical=(_c("name"), _c("entity_kind")),
+            categorical=(_c("entity_kind", *V3.ENTITY_KINDS_V3),),
             references=(_r("owner_ref", False), _r("tile_ref", False)),
-            ignored=(_i("entity_id", raw_id),),
+            ignored=(_i("name", "Duplicated by the entity kind."), _i("entity_id", raw_id)),
         ),
     )
 
@@ -1000,10 +1012,7 @@ class TensorFeatureSchema(_Frozen):
             return 2
         if not isinstance(raw, str):
             raise ValueError(f"{feature.source} must be a string categorical value")
-        try:
-            return feature.vocabulary.index(raw)
-        except ValueError:
-            return 1
+        return feature.index_of.get(raw, 1)
 
     @staticmethod
     def _references(
@@ -1107,16 +1116,16 @@ class StableValueTensorSchema(_Frozen):
         )
         if self.digest != expected:
             raise ValueError("stable-value tensor schema digest does not match its declarations")
-        # Unlike a configurable feature inventory, this v1 release has one frozen
+        # Unlike a configurable feature inventory, this release has one frozen
         # declaration set. Extensions require a distinct version/identity.
         if expected != STABLE_VALUE_TENSOR_SCHEMA_DIGEST:
-            raise ValueError("unsupported declarations for the released stable-value tensor v1")
+            raise ValueError("unsupported declarations for the released stable-value tensor v2")
         return self
 
     @classmethod
     def current(cls) -> StableValueTensorSchema:
         if cls._CURRENT is None:
-            # These are the exact graph declarations used by decision schema v2,
+            # These are the exact graph declarations used by decision schema v3,
             # intentionally repeated without importing policy-only declarations.
             tokens = _token_schemas()
             relationships = _relationship_schemas()

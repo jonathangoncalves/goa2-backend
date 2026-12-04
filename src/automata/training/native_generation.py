@@ -13,16 +13,19 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from automata.agents.contracts import PlanningKind
 from automata.agents.heuristic_agent import HeuristicAgent
 from automata.agents.ismcts_agent import ISMCTSAgent
 from automata.decision import DecisionDescriptor
 from automata.harness.game_runner import RunResult, run_game
 from automata.models.shared_encoder.gen1_runtime import Gen1SharedEncoderRuntime
 from automata.observation import encode_decision
+from automata.runtime.driver import BotDecision, DecisionKind
 from automata.search.config import SearchConfig
 from automata.search.continuation import PriorSamplingContinuationPolicy
 from automata.search.contracts import ContinuationPolicy, CutoffUnit, LeafMode, SearchPolicy
 from automata.search.heuristic import HeuristicLeafEvaluator, HeuristicPrior
+from automata.search.ismcts.engine import legal_keys
 from automata.search.ismcts.strategy import (
     ISMCTSStrategy,
     SearchStrategy,
@@ -30,7 +33,7 @@ from automata.search.ismcts.strategy import (
     VisitSamplingStrategy,
 )
 from automata.search.learned import LearnedSearchPolicy, LearnedStableValueEvaluator
-from automata.search.node import Key
+from automata.search.node import Key, action_key
 from automata.search.root import RootTarget
 from automata.training.move_value_teacher import MoveValueTeacher, MoveValueTeacherSpec
 from automata.training.native_dataset import NativeGameIdentity, native_game_id
@@ -49,9 +52,14 @@ from automata.training.native_recorder import NativeDatasetRecorder
 from automata.training.native_splits import NativeSplitConfig, native_seed_purpose
 from automata.training.search_targets import SearchPolicyTarget, search_policy_target_from_result
 from goa2.data.heroes import HeroRegistry
+from goa2.domain.input import InputRequestType
 from goa2.domain.models import TeamColor
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID
+from goa2.engine.phases import planning_open_for_second_card
+
+# Requests the encoder cannot branch on (automata.observation.decision_encoder).
+_NOT_BRANCHABLE = frozenset({InputRequestType.NONE, InputRequestType.UPGRADE_PHASE})
 
 NativeGenerationSeedPurpose = Literal["bootstrap", "training", "validation"]
 NativeTeacherKind = Literal["HEURISTIC_BOOTSTRAP", "GEN1_PARENT"]
@@ -806,6 +814,122 @@ def generate_npz_game(
     return NativeGenerationResult(game=identity, outcome=outcome, completion_receipt=None)
 
 
+class _HeuristicChoiceRecorder:
+    """Degrau 1 (docs/ia): the heuristic's own pick as a one-hot policy row, and
+    every applied move in order, so a game can be re-encoded without replaying
+    any search. A decision observer of ``run_game``; it reports before the npz
+    recorder publishes."""
+
+    def __init__(self, recorder: NpzGameRecorder) -> None:
+        self._recorder = recorder
+        self._moves: list[list[Any]] = []
+
+    def record_decision(self, state: GameState, decision: BotDecision) -> None:
+        hero = state.get_hero(decision.hero_id)
+        if hero is None or hero.team is None:
+            raise ValueError(f"decision by an unknown or teamless hero {decision.hero_id!r}")
+        if decision.kind is DecisionKind.PLANNING:
+            plan = decision.planning
+            assert plan is not None
+            chosen: Key = plan.card.id if plan.kind is PlanningKind.COMMIT and plan.card else None
+            self._moves.append(["PLANNING", str(hero.id), plan.kind.value, chosen])
+            if plan.kind is PlanningKind.PASS:
+                return
+            descriptor = DecisionDescriptor(
+                "CARD",
+                hero=hero,
+                can_finish_planning=planning_open_for_second_card(state, HeroID(hero.id)),
+            )
+        else:
+            request = decision.request
+            assert request is not None
+            self._moves.append(
+                ["INPUT", str(hero.id), request.request_type.value, decision.selection]
+            )
+            if not request.options or request.request_type in _NOT_BRANCHABLE:
+                return
+            chosen = action_key(decision.selection)
+            descriptor = DecisionDescriptor("INPUT", request=request)
+        legal = legal_keys(descriptor)
+        if len(legal) < 2:
+            return
+        if chosen not in legal:
+            raise ValueError(f"heuristic chose {chosen!r} outside the legal keys {legal!r}")
+        observation = encode_decision(
+            state,
+            descriptor,
+            legal,
+            decision_owner_hero_id=str(hero.id),
+            perspective_team=hero.team.value,
+        )
+        self._recorder.record_policy_probabilities(
+            observation, [1.0 if key == chosen else 0.0 for key in legal]
+        )
+
+    def record_outcome(self, *, winner_side: Any, rounds: int, reason: str) -> None:
+        del winner_side, rounds, reason
+        self._recorder.add_meta(moves=self._moves)
+
+
+def generate_heuristic_npz_game(
+    game: NativeGenerationGame,
+    directory: str | Path,
+    *,
+    generation_id: str,
+    source_revision: str,
+    dirty_tree_hash: str,
+    meta: dict[str, Any] | None = None,
+    max_rounds: int = 40,
+) -> RunResult:
+    """Degrau 1: heuristic against heuristic (the live bot's hints on), recorded
+    like ``generate_npz_game``: value rows at every stable boundary, a policy row
+    per decision with 2+ choices (target: the heuristic's pick) and the move list."""
+    validated_game = _strict_game(game)
+    map_path = Path(__file__).resolve().parents[2] / "goa2" / "data" / "maps"
+    map_path = map_path / f"{validated_game.map_id}.json"
+    generator = {"agent": "heuristic", "live_hints": True, "max_rounds": max_rounds}
+    fields_: dict[str, Any] = {
+        "world_seed": validated_game.world_seed,
+        "map_id": validated_game.map_id,
+        "game_type": validated_game.game_type,
+        "red_composition": validated_game.red_composition,
+        "blue_composition": validated_game.blue_composition,
+        "generation_id": generation_id,
+        "source_revision": source_revision,
+        "dirty_tree_hash": dirty_tree_hash,
+        "source_model_digest": None,
+        "search_config_id": "none",
+        "generator_config_id": _digest(generator),
+    }
+    identity = NativeGameIdentity(game_id=native_game_id(**fields_), **fields_)
+    recorder = NpzGameRecorder(
+        directory, game=identity, meta={**(meta or {}), "agent": "heuristic"}
+    )
+    heroes = [
+        *_hero_ids(validated_game.red_composition),
+        *_hero_ids(validated_game.blue_composition),
+    ]
+    agents = {
+        hero_id: HeuristicAgent(seed=validated_game.world_seed * 16 + index, live_hints=True)
+        for index, hero_id in enumerate(heroes)
+    }
+    try:
+        return run_game(
+            list(validated_game.red_composition),
+            list(validated_game.blue_composition),
+            agents,
+            map_path=str(map_path),
+            game_type=validated_game.game_type,
+            seed=validated_game.world_seed,
+            max_rounds=max_rounds,
+            decision_observer=_HeuristicChoiceRecorder(recorder),
+            boundary_observer=recorder,
+        )
+    except BaseException:
+        recorder.abandon()
+        raise
+
+
 __all__ = [
     "NativeGenerationConfig",
     "NativeGenerationGame",
@@ -815,6 +939,7 @@ __all__ = [
     "NativeSeedStream",
     "NativeTeacherKind",
     "derive_native_generation_seed",
+    "generate_heuristic_npz_game",
     "generate_native_game",
     "generate_npz_game",
 ]

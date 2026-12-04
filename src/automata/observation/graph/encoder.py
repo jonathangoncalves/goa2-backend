@@ -514,6 +514,9 @@ class _GraphBuilder:
                 anonymous_ordinals[ordinal_key] = ordinal + 1
                 local_ref = f"card:{visibility.lower()}:{owner_id}:{area}:{ordinal}"
             details = {field: card.get(field) if card else None for field in _CARD_FIELDS}
+            secondary = details["secondary_actions"] or {}
+            for action in ("ATTACK", "DEFENSE", "MOVEMENT"):
+                details[f"secondary_{action.lower()}"] = secondary.get(action)
             features = {
                 "card_id": card_id,
                 "owner_ref": self.hero_refs[owner_id],
@@ -539,6 +542,9 @@ class _GraphBuilder:
                     "duration": effect.get("duration"),
                     "is_active": effect.get("is_active"),
                     "scope": effect.get("scope"),
+                    "scope_shape": _mapping(effect.get("scope")).get("shape"),
+                    "scope_affects": _mapping(effect.get("scope")).get("affects"),
+                    "scope_range": _mapping(effect.get("scope")).get("range"),
                     "stat_type": effect.get("stat_type"),
                     "stat_value": effect.get("stat_value"),
                     "split_axis": effect.get("split_axis"),

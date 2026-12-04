@@ -217,17 +217,30 @@ class NpzGameRecorder:
         perspective_team: Literal["RED", "BLUE"],
     ) -> None:
         del perspective_team  # the observation already carries it
-        self._require_open()
-        batch = collate_decisions([observation], schema=self._decision_schema, training=True)
         expected = tuple(action.candidate.candidate_id for action in target.actions)
-        if expected != batch.candidate_ids[0]:
+        if expected != tuple(item.candidate_id for item in observation.candidates):
             raise ValueError("policy target does not match the observation's candidates")
         probabilities = [action.improved_probability for action in target.actions]
         if any(p is None or not math.isfinite(p) for p in probabilities):
             raise ValueError("policy target needs a finite improved probability per action")
+        self.record_policy_probabilities(observation, probabilities)  # type: ignore[arg-type]
+
+    def record_policy_probabilities(
+        self, observation: DecisionObservation, probabilities: Sequence[float]
+    ) -> None:
+        """One policy row whose target is ``probabilities`` over the observation's
+        candidates, in order (a search's visits, a teacher, or a bot's own pick)."""
+        self._require_open()
+        if len(probabilities) != len(observation.candidates):
+            raise ValueError("one probability per candidate")
+        batch = collate_decisions([observation], schema=self._decision_schema, training=True)
         row = batch_arrays(batch)
-        row["policy_targets"] = np.asarray([probabilities], dtype=np.float32)
+        row["policy_targets"] = np.asarray([list(probabilities)], dtype=np.float32)
         self._append("policy", row)
+
+    def add_meta(self, **items: Any) -> None:
+        """Extra meta.json fields, written when the game publishes."""
+        self._meta.update(items)
 
     def record_boundary(
         self,

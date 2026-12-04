@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v66 · 04/12** — Mais duas suposições escondidas achadas e corrigidas: coluna fixa no treino e página de acompanhamento cega para a h1 (→ Como evitamos falhas silenciosas).
 - **v65 · 04/12** — Gravação ~1,5× mais rápida, gravando exatamente o mesmo (→ Velocidade).
 - **v64 · 04/12** — Degrau 1 começou às 12h35 nas duas máquinas: regra de bolso contra regra de bolso, gravando a escolha dela, quem ganha e a lista de lances (→ Geração de partidas, Velocidade).
 - **v63 · 04/12** — Documento reorganizado por assunto, com changelog curto; achado da rede cega (a tradução perdia quase tudo das cartas), tabela v3 que corrige e plano por degraus (→ O que a rede enxerga, Como evitamos falhas silenciosas, Onde estamos).
@@ -215,6 +216,10 @@ A rede passou dias cega sem ninguém notar, porque nada conferia o que ela receb
 | Arena | juiz final: confronto contra o bot de referência | em uso |
 
 A comparação com regras bobas teria pegado a cegueira já nos primeiros treinos de jogadas, em 02/12.
+
+**Mais duas suposições escondidas, 04/12 à tarde:**
+- O treino lia as "tarefas extras" por posição de coluna (o "aliado ou inimigo" do herói era a 3ª coluna). A tabela v3 tirou uma coluna dos heróis e o primeiro treino do degrau 1 parou com erro. Agora as colunas são buscadas pelo nome (`7cc07fe`), e um teste novo grava uma partida curta do degrau 1 e passa por esse cálculo antes de qualquer treino (`tests/automata/test_heuristic_generation.py`).
+- A página de acompanhamento só reconhecia gerações chamadas "g" + número e contava como do Mac toda partida com semente acima de 100.000. Com a h1, ela mostrava a g7 parada e "Mac sem partidas", enquanto o Mac gerava ~620 por hora. Agora reconhece "g" e "h", e o Mac é semente a partir de 500.000 (Mac 800.000+, PC 100.000+ na h1). Lição: depois de mudar o fluxo, conferir também o que a página mostra, e não só os registros.
 
 **Regra do Jonathan (04/12):** toda mudança no fluxo de geração é medida antes e depois, para não piorar sem decidir.
 

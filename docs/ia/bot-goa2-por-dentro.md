@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v68 · 04/12** — Primeira rede do degrau 1: imita a regra de bolso em 72% (teto ~79%), acerta quem ganha em 78%; escolha de carta ainda em 52% (→ Treinos e resultados).
 - **v67 · 04/12** — Suas decisões das 14h30: apagar as partidas antigas quando o degrau 1 for aprovado; relações entre unidades só depois do treino (→ Decisões do Jonathan).
 - **v66 · 04/12** — Mais duas suposições escondidas achadas e corrigidas: coluna fixa no treino e página de acompanhamento cega para a h1 (→ Como evitamos falhas silenciosas).
 - **v65 · 04/12** — Gravação ~1,5× mais rápida, gravando exatamente o mesmo (→ Velocidade).
@@ -356,7 +357,32 @@ O gabarito é 96% do tempo da g6. A conta: em 1 de cada 4 decisões, até 8 opç
 
 ## Treinos e resultados
 
-> Todos os resultados abaixo foram medidos com a tradução cega (→ O que a rede enxerga). Valem como história e para comparar entre si, não como limite da rede.
+### Degrau 1, com a tabela v3 (04/12)
+
+**Primeira rede (`h1-a-model`):** do zero, 64/128/64 com 2 camadas, 4.000 passos (~2 passadas), 1.378 partidas da regra de bolso contra ela mesma; conferida nas 154 que ficaram de fora (54.975 decisões). O gabarito de jogadas é a escolha da própria regra de bolso.
+
+| Medida nas 154 separadas | Antes de treinar | Depois | Redes antigas (tabela cega) |
+|---|---|---|---|
+| Erro das jogadas | 1,40 | **0,61** (treino 0,616: não decora) | nunca saíram de ~0,99 (chute ~1,01) |
+| Acerta quem ganha | 50% | **77,9%** | ~70% na melhor, mas em partidas da busca, não comparável direto |
+| Erro de quem ganha (0,693 = chute) | 0,694 | **0,490** | 0,540 |
+
+Imitação por tipo de decisão, ao lado do acaso, da regra boba "sempre a 1ª opção" e do teto. O teto vem dos empates: a regra de bolso desempata por sorteio (carta do planejamento, unidade, número) ou pela ordem da lista (o resto), e a rede não vê nenhum dos dois, então num empate entre k opções o melhor possível é 1/k. Medido em 24 partidas novas (`runs/scripts/heuristic_ceiling.py`). Nos tipos desempatados pela ordem da lista a rede pode passar do teto, porque a ordem acompanha algo que ela vê (as coordenadas da casa, por exemplo).
+
+| Tipo | Decisões | Opções | Rede | Acaso | Sempre a 1ª | Teto |
+|---|---|---|---|---|---|---|
+| Escolher a ação da carta | 17.304 | 3,2 | **94,0%** | 34,3% | 87,6% | 99,8% |
+| Escolher a carta (planejamento) | 16.489 | 3,6 | **51,7%** | 31,5% | 29,3% | 78,7% |
+| Escolher casa | 9.185 | 28,4 | 75,1% | 10,8% | 29,8% | (ordem) |
+| Carta ou passar (defesa) | 2.958 | 3,8 | 55,3% | 29,3% | 28,2% | 96,2% |
+| Escolher unidade | 2.570 | 2,4 | 60,9% | 44,3% | 54,2% | 50,8% (amostra pequena, 340) |
+| Escolher quem age | 1.339 | 2,0 | 100% | 49,4% | 100% | (ordem) |
+| Escolher carta (outros pedidos) | 1.067 | 2,7 | 73,2% | 40,7% | 100% | (ordem) |
+| Total | 54.975 | 7,4 | **72,4%** | 30,8% | 54,3% | ~79% |
+
+**Leitura:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). Teste em andamento: a segunda rede (`h1-b-model`) com 2,7× mais partidas e o mesmo número de passadas, conferida nas mesmas 154. Se subir, faltavam partidas e treino; se não, falta informação para esses tipos.
+
+> Daqui para baixo, tudo foi medido com a tradução cega (→ O que a rede enxerga). Vale como história e para comparar entre si, não como limite da rede.
 
 **A rede:** padrão com camadas de 32 e 64, 2 de profundidade; "rede maior" com 64 e 128. Treino na placa de vídeo (`train_gen1_npz`).
 

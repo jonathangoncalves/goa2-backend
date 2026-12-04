@@ -491,19 +491,20 @@ class RangeFilter(FilterCondition):
         if not target_hex:
             return False
 
-        if self.distance_mode == "geometric":
-            dist = origin_hex.distance(target_hex)
-        else:
-            topology = get_topology_service()
-            unit_ids = [str(uid) for uid in (origin_uid, target_uid) if uid]
-            # Disconnection is not an arbitrarily large legal range. Reject it
-            # even when this range constraint has no upper bound.
-            if not topology.are_connected(origin_hex, target_hex, state, unit_ids=unit_ids):
-                return False
-            dist = origin_hex.distance(target_hex)
+        # The bounds first: they are cheap and reject most of the board.
+        dist = origin_hex.distance(target_hex)
         if min_r is not None and dist < min_r:
             return False
-        return max_r is None or dist <= max_r
+        if max_r is not None and dist > max_r:
+            return False
+        if self.distance_mode == "geometric":
+            return True
+        unit_ids = [str(uid) for uid in (origin_uid, target_uid) if uid]
+        # Disconnection is not an arbitrarily large legal range. Reject it
+        # even when this range constraint has no upper bound.
+        return get_topology_service().are_connected(
+            origin_hex, target_hex, state, unit_ids=unit_ids
+        )
 
 
 class SpawnPointFilter(FilterCondition):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -12,6 +13,29 @@ from automata.models.contracts import (
     ObservationToken,
     PublicSnapshot,
 )
+
+
+def _trusted(ref: Any, kind: Any, features: dict[str, Any]) -> bool:
+    """True when validating this token or edge could only copy it: non-empty
+    string refs and a flat dict of string keys to plain JSON scalars with
+    finite floats. Then it is built without validation (a leaf value encodes
+    thousands of them; docs/ia v59); anything else is validated as before,
+    raising the same errors."""
+    if type(ref) is not str or not ref or type(kind) is not str or not kind:
+        return False
+    for key, value in features.items():
+        if type(key) is not str:
+            return False
+        kind_of = type(value)
+        if kind_of is float:
+            if not math.isfinite(value):
+                return False
+        elif (
+            kind_of is not str and kind_of is not int and kind_of is not bool and value is not None
+        ):
+            return False
+    return True
+
 
 _CARD_FIELDS = (
     "name",
@@ -100,9 +124,15 @@ class _GraphBuilder:
         return _mapping(self.public.get("automata_context")).get(name)
 
     def token(self, local_ref: str, kind: str, features: dict[str, Any]) -> str:
-        self.tokens.append(
-            ObservationToken(schema_version=1, local_ref=local_ref, kind=kind, features=features)
-        )
+        if _trusted(local_ref, kind, features):
+            built = ObservationToken.model_construct(
+                schema_version=1, local_ref=local_ref, kind=kind, features=dict(features)
+            )
+        else:
+            built = ObservationToken(
+                schema_version=1, local_ref=local_ref, kind=kind, features=features
+            )
+        self.tokens.append(built)
         self.refs.add(local_ref)
         return local_ref
 
@@ -111,15 +141,24 @@ class _GraphBuilder:
     ) -> None:
         if source_ref not in self.refs or target_ref not in self.refs:
             return
-        self.relationships.append(
-            ObservationRelationship(
+        features = features or {}
+        if _trusted(source_ref, kind, features) and type(target_ref) is str and target_ref:
+            built = ObservationRelationship.model_construct(
                 schema_version=1,
                 source_ref=source_ref,
                 target_ref=target_ref,
                 kind=kind,
-                features=features or {},
+                features=dict(features),
             )
-        )
+        else:
+            built = ObservationRelationship(
+                schema_version=1,
+                source_ref=source_ref,
+                target_ref=target_ref,
+                kind=kind,
+                features=features,
+            )
+        self.relationships.append(built)
 
     def build(self) -> LearnedObservation:
         self._global_and_teams()

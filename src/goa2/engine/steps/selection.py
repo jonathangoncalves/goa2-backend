@@ -30,6 +30,7 @@ from goa2.domain.models import (
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID, UnitID
 from goa2.engine.filters_base import FilterCondition
+from goa2.engine.filters_hex import RangeFilter
 from goa2.engine.probe import choice_does_something, probing
 from goa2.engine.steps.base import GameStep, StepResult
 
@@ -299,8 +300,17 @@ class SelectStep(GameStep):
                 candidates = [c.id for c in source_list]
 
         valid_candidates = []
-        checks = [f.bind(state, context) for f in self._get_effective_filters()]
+        # Range checks run first: they are cheap and pure, and a hex selection
+        # starts from every board tile (docs/ia v59). A candidate must pass
+        # every check, so the order does not change the result.
+        filters = self._get_effective_filters()
+        in_range = [f.bind(state, context) for f in filters if isinstance(f, RangeFilter)]
+        checks = [f.bind(state, context) for f in filters if not isinstance(f, RangeFilter)]
+        if self.target_type == TargetType.HEX:
+            candidates = _within_range_bounds(candidates, filters, state, context)
         for c in candidates:
+            if not all(check(c) for check in in_range):
+                continue
             # Intrinsic Validation for UNITS: Check can_be_targeted (LOS, etc.)
             # Only actual units are validated — tokens skip it in both modes
             # (UNIT candidates can include equivalence Illusion tokens, which
@@ -1208,3 +1218,25 @@ class RevealAndResolveGuessStep(GameStep):
                 )
             ],
         )
+
+
+def _within_range_bounds(
+    tiles: list[Any], filters: list[FilterCondition], state: GameState, context: dict[str, Any]
+) -> list[Any]:
+    """The board tiles no RangeFilter rules out by its origin and upper bound
+    alone, in board order. Inline cube distance, far cheaper than a filter call
+    per tile; the full range checks still run on what is left."""
+    for f in filters:
+        if not isinstance(f, RangeFilter):
+            continue
+        max_r, _, origin, _ = f._resolve(state, context)
+        if origin is None:
+            return []
+        if max_r is not None:
+            oq, orr, os_ = origin.q, origin.r, origin.s
+            tiles = [
+                h
+                for h in tiles
+                if abs(h.q - oq) <= max_r and abs(h.r - orr) <= max_r and abs(h.s - os_) <= max_r
+            ]
+    return tiles

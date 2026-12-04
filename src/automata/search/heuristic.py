@@ -51,8 +51,9 @@ class HeuristicPrior:
             hero = state.get_hero(HeroID(context.current_owner_id))
             if hero is not None:
                 by_id: dict[Key, Card] = {c.id: c for c in hero.hand}
+                enemies = self._h._enemy_positions(state, hero.team or TeamColor.RED)
                 scores = {
-                    key: self._h.score_card(state, hero, card)
+                    key: self._h.score_card(state, hero, card, enemies)
                     for key in legal
                     if (card := by_id.get(key)) is not None
                 }

@@ -67,6 +67,14 @@ class Hex(BaseModel):
         d = self.__dict__
         return hash((d["q"], d["r"], d["s"]))
 
+    # Frozen: a copy can be the hex itself (copying the game for dry runs
+    # and search copied every hex; docs/ia v59).
+    def __copy__(self) -> Hex:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Hex:
+        return self
+
     def __add__(self, other: Hex) -> Hex:
         return _trusted_hex(self.q + other.q, self.r + other.r, self.s + other.s)
 

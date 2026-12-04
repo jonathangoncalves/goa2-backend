@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
+from goa2.domain.models import is_hero_unit
 from goa2.domain.models.effect import ActiveEffect, EffectType
 from goa2.domain.rules_version import TOKENS_CANNOT_CROSS_MINES
 from goa2.domain.types import BoardEntityID
@@ -11,6 +12,9 @@ from goa2.engine.topology import get_topology_service
 if TYPE_CHECKING:
     from goa2.domain.hex import Hex
     from goa2.domain.state import GameState
+
+
+_BARRIER_EFFECTS = (EffectType.STATIC_BARRIER, EffectType.EMPTY_HEX_OBSTACLE)
 
 
 class TerrainValidationMixin:
@@ -53,14 +57,18 @@ class TerrainValidationMixin:
         if tile.is_obstacle:
             return True
 
+        # Only these two effects make an empty hex an obstacle; without them
+        # the rest below always answers False (asked per board hex, millions
+        # of times per bot decision; docs/ia v59).
+        if not any(effect.effect_type in _BARRIER_EFFECTS for effect in state.active_effects):
+            return False
+
         # Check STATIC_BARRIER effects
         if actor_id is None:
             actor_id = str(state.current_actor_id) if state.current_actor_id else None
 
         if not actor_id:
             return False  # No actor context, can't check barrier effects
-
-        from goa2.domain.models import is_hero_unit
 
         actor = state.get_entity(BoardEntityID(actor_id))
         if not actor:

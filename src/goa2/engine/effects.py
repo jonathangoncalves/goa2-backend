@@ -60,11 +60,15 @@ class PassiveConfig(BaseModel):
     prompt: str = ""
 
 
+_GameStep: Any = None
+
+
 def _nested_steps(value: Any) -> list[GameStep]:
     """Steps reachable from a model field value (steps, or lists of them)."""
-    from goa2.engine.steps import GameStep
-
-    if isinstance(value, GameStep):
+    global _GameStep
+    if _GameStep is None:  # circular import, resolved on first use
+        from goa2.engine.steps import GameStep as _GameStep
+    if isinstance(value, _GameStep):
         return [value]
     if isinstance(value, (list, tuple)):
         return [step for item in value for step in _nested_steps(item)]

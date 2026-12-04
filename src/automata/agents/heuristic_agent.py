@@ -166,19 +166,25 @@ class HeuristicAgent:
         # Highest score; ties at random. Acting first or last near enemies is
         # situational (last lets you step away from someone closing in), so the
         # acting order is not a tie-break.
+        # The enemies do not depend on the card: once for the whole hand.
+        enemies = self._enemy_positions(state, hero.team or TeamColor.RED)
         best = max(
             hero.hand,
-            key=lambda card: (self.score_card(state, hero, card), self._rng.random()),
+            key=lambda card: (self.score_card(state, hero, card, enemies), self._rng.random()),
         )
         return PlanningDecision.commit(best)
 
-    def score_card(self, state: GameState, hero: Hero, card: Card) -> float:
+    def score_card(
+        self, state: GameState, hero: Hero, card: Card, enemies: list[Any] | None = None
+    ) -> float:
         """Static desirability of committing ``card`` for ``hero`` (higher = better).
 
         Public so the search layer can reuse it as an expansion prior. Pure and
         side-effect free; does not consult the RNG (callers break ties).
+        ``enemies``: ``_enemy_positions`` for the hero's team, when scoring a
+        whole hand in the same state.
         """
-        scored_actions = self.card_actions(state, hero, card)
+        scored_actions = self.card_actions(state, hero, card, enemies)
         if not scored_actions:
             return 0.0
 
@@ -199,13 +205,14 @@ class HeuristicAgent:
         return best_score
 
     def card_actions(
-        self, state: GameState, hero: Hero, card: Card
+        self, state: GameState, hero: Hero, card: Card, enemies: list[Any] | None = None
     ) -> list[tuple[float, bool, ActionType]]:
         """``(score, is_primary, action)`` for each action this card can take
         here, as the score sees it (what ``score_card`` ranks)."""
         team = hero.team or TeamColor.RED
         positions = state.get_positions(str(hero.id))
-        enemies = self._enemy_positions(state, team)
+        if enemies is None:
+            enemies = self._enemy_positions(state, team)
         topology = get_topology_service()
         nearest = min(
             (topology.distance(pos, enemy, state) for pos in positions for enemy in enemies),
@@ -907,7 +914,7 @@ class HeuristicAgent:
             except (AttributeError, KeyError, TypeError, ValueError):
                 return fallback
 
-        enemies = self._enemy_positions(state, team)
+        enemies = self._request_enemies(state, request, team)
         scores = [
             self._position_score(state, destination, team, enemies) for destination in destinations
         ]

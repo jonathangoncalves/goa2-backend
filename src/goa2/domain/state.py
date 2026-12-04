@@ -573,14 +573,17 @@ class GameState(BaseModel):
         Finds a Unit (Hero, Minion, or HeroPiece) by ID.
         O(N) search across all teams, then misc-entity units (hero pieces).
         """
+        # Ids are plain strings: convert the probe once, not per comparison
+        # (millions of lookups per bot decision; docs/ia v59).
+        uid = str(unit_id)
         for team in self.teams.values():
             for hero in team.heroes:
-                if str(hero.id) == str(unit_id):
+                if hero.id == uid:
                     return hero
             for minion in team.minions:
-                if str(minion.id) == str(unit_id):
+                if minion.id == uid:
                     return minion
-        entity = self.misc_entities.get(BoardEntityID(str(unit_id)))
+        entity = self.misc_entities.get(BoardEntityID(uid))
         if isinstance(entity, Unit):
             return entity
         return None

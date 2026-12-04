@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v65 · 04/12** — Gravação ~1,5× mais rápida, gravando exatamente o mesmo (→ Velocidade).
 - **v64 · 04/12** — Degrau 1 começou às 12h35 nas duas máquinas: regra de bolso contra regra de bolso, gravando a escolha dela, quem ganha e a lista de lances (→ Geração de partidas, Velocidade).
 - **v63 · 04/12** — Documento reorganizado por assunto, com changelog curto; achado da rede cega (a tradução perdia quase tudo das cartas), tabela v3 que corrige e plano por degraus (→ O que a rede enxerga, Como evitamos falhas silenciosas, Onde estamos).
 - **v62 · 04/12** — Geração g7, sem gabarito, começou às 11h27 (→ Geração de partidas).
@@ -525,7 +526,11 @@ Régua: 2 partidas LONG 3v3 só com regra de bolso, 641 registros de "quem ganha
 | Onde vai o tempo da gravação | montar a "foto" ~45%, converter em números ~23%, conferências ~21% |
 | Ligações por foto | ~3.800, das quais ~3.500 do tabuleiro fixo (3.242 de vizinhança entre casas), iguais em toda foto |
 
-**Degrau 1 (4 partidas de teste):** uma 3v3 leva ~55 s, dos quais ~6 s de jogo e ~50 s de gravação; ~650 linhas por partida (230 a 495 de jogada, 173 a 361 de quem ganha) e ~2,2 MB. Dá ~49 partidas por hora por núcleo, contra ~1 da g6. Próximo passo de velocidade: montar uma vez só as ~3.500 ligações fixas do tabuleiro, que são iguais em toda foto.
+**Degrau 1 (4 partidas de teste):** uma 3v3 leva ~55 s, dos quais ~6 s de jogo e ~50 s de gravação; ~650 linhas por partida (230 a 495 de jogada, 173 a 361 de quem ganha) e ~2,2 MB. Dá ~49 partidas por hora por núcleo, contra ~1 da g6.
+
+**Gravação ~1,5× mais rápida (`43546fe`, 04/12 13h40):** as ~3.500 ligações fixas do tabuleiro são montadas e ordenadas uma vez por mapa e reaproveitadas em toda foto; na conversão em números e nas conferências, as ligações sem conteúdo nenhum pulam as checagens, que nelas não conferem nada. Medido com as três versões rodando ao mesmo tempo, sob a mesma carga (a geração ocupava a máquina), 2 rodadas: antes 296 e 305 ms por registro; só a primeira parte, 225 e 212; as duas, **211 e 197**. A gravação saiu idêntica nas três (mesma impressão digital, `96ffe6b31281`). A geração do degrau 1 foi religada com esse código nas duas máquinas.
+
+**Como medir sem se enganar:** com a geração rodando, a mesma versão variou de 215 a 287 ms entre uma rodada e outra. Comparação de velocidade só vale com as versões rodando ao mesmo tempo, ou alternadas com a máquina parada.
 
 A v3 não deixou a gravação mais lenta. Em 03/12, montar a "foto" já custava ~0,1 s por avaliação, com ~3.700 ligações validadas uma a uma.
 

@@ -58,6 +58,14 @@ _CARD_FIELDS = (
     "spell_rank",
 )
 _UNAVAILABLE_DISTANCE = -1.0
+# Board edges per board layout (GraphBuilder._board_edges); a few maps at most.
+_BOARD_EDGES: dict[Any, tuple[ObservationRelationship, ...]] = {}
+
+
+def _edge_order(edge: ObservationRelationship) -> tuple[str, str, str, str]:
+    return (edge.kind, edge.source_ref, edge.target_ref, _canonical(edge.features))
+
+
 _HEX_NEIGHBOR_DELTAS = (
     (1, -1, 0),
     (1, 0, -1),
@@ -111,6 +119,7 @@ class _GraphBuilder:
         self.public = _mapping(snapshot.public_state)
         self.tokens: list[ObservationToken] = []
         self.relationships: list[ObservationRelationship] = []
+        self.static_relationships: tuple[ObservationRelationship, ...] = ()
         self.refs: set[str] = set()
         self.team_refs: dict[str, str] = {}
         self.hero_refs: dict[str, str] = {}
@@ -170,15 +179,13 @@ class _GraphBuilder:
         self._structural_edges()
         self._unit_relationships()
         tokens = tuple(sorted(self.tokens, key=lambda token: (token.kind, token.local_ref)))
+        # The board edges come pre-sorted from the per-map cache and share no
+        # kind with the per-position edges, so a stable sort by kind of the two
+        # sorted runs is the full sort.
         relationships = tuple(
             sorted(
-                self.relationships,
-                key=lambda edge: (
-                    edge.kind,
-                    edge.source_ref,
-                    edge.target_ref,
-                    _canonical(edge.features),
-                ),
+                (*self.static_relationships, *sorted(self.relationships, key=_edge_order)),
+                key=lambda edge: edge.kind,
             )
         )
         return LearnedObservation(
@@ -632,13 +639,49 @@ class _GraphBuilder:
         for token in self.tokens:
             if token.kind == "CARD" and isinstance(token.features.get("owner_ref"), str):
                 self.edge(str(token.features["owner_ref"]), token.local_ref, "OWNS")
+        self.static_relationships = self._board_edges()
+
+    def _board_edges(self) -> tuple[ObservationRelationship, ...]:
+        """Tile, zone and lane edges: fixed by the map, ~3.500 per observation.
+        Built and sorted once per board layout (docs/ia, Velocidade)."""
         board = _mapping(self.public.get("board"))
+        tiles = _mapping(board.get("tiles"))
+        lanes = _mapping(_mapping(self.public.get("automata_topology")).get("lanes"))
+        key = (
+            self.snapshot.map_id,
+            tuple(sorted(self.tile_refs.items())),
+            tuple(sorted(self.zone_refs.items())),
+            tuple(sorted(self.lane_refs.items())),
+            tuple(
+                sorted(
+                    (str(_mapping(t).get("zone_id")), _tile_ref(_mapping(_mapping(t).get("hex"))))
+                    for t in tiles.values()
+                )
+            ),
+            tuple((lane_id, tuple(str(z) for z in zones)) for lane_id, zones in _items(lanes)),
+            tuple(
+                (zone_id, tuple(sorted(str(n) for n in _mapping(zone).get("neighbors", []))))
+                for zone_id, zone in _items(board.get("zones"))
+            ),
+        )
+        cached = _BOARD_EDGES.get(key)
+        if cached is not None:
+            return cached
+        dynamic, self.relationships = self.relationships, []
+        try:
+            self._build_board_edges(board, lanes)
+            built = tuple(sorted(self.relationships, key=_edge_order))
+        finally:
+            self.relationships = dynamic
+        _BOARD_EDGES[key] = built
+        return built
+
+    def _build_board_edges(self, board: Mapping[str, Any], lanes: Mapping[str, Any]) -> None:
         for raw_tile in _mapping(board.get("tiles")).values():
             tile = _mapping(raw_tile)
             zone_ref = self.zone_refs.get(str(tile.get("zone_id")))
             if zone_ref:
                 self.edge(_tile_ref(_mapping(tile.get("hex"))), zone_ref, "TILE_IN_ZONE")
-        lanes = _mapping(_mapping(self.public.get("automata_topology")).get("lanes"))
         for lane_id, zones in _items(lanes):
             for zone_id in zones:
                 self.edge(self.zone_refs[str(zone_id)], self.lane_refs[lane_id], "ZONE_IN_LANE")

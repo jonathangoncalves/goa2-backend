@@ -459,6 +459,9 @@ def collate_decisions(
     )
 
 
+_FLOAT32_MAX = torch.finfo(torch.float32).max
+
+
 def _validate_values(
     record: object,
     record_schema: RecordFeatureSchema,
@@ -471,11 +474,19 @@ def _validate_values(
     numeric = getattr(record, "numeric", None)
     numeric_valid = getattr(record, "numeric_valid", None)
     categorical = getattr(record, "categorical", None)
+    if (
+        not references
+        and numeric == ()
+        and numeric_valid == ()
+        and categorical == ()
+        and not (record_schema.numeric or record_schema.hashed or record_schema.categorical)
+    ):
+        return  # a featureless row (board edges): the checks below are all vacuous
     if not isinstance(numeric, tuple) or len(numeric) != expanded_numeric_width(record_schema):
         raise ValueError(f"{label} numeric width does not match stable-value schema")
     if not isinstance(numeric_valid, tuple) or len(numeric_valid) != len(numeric):
         raise ValueError(f"{label} numeric-valid width does not match stable-value schema")
-    limit = torch.finfo(torch.float32).max
+    limit = _FLOAT32_MAX
     if any(
         isinstance(value, bool)
         or not isinstance(value, (int, float))

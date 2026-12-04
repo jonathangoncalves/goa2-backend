@@ -728,11 +728,28 @@ def _vectorize_graph(
         record_schema = TensorFeatureSchema._require_kind(
             relationship_by_kind, edge.kind, "relationship"
         )
+        if edge.source_ref not in index_by_ref or edge.target_ref not in index_by_ref:
+            raise ValueError("relationship reference does not identify a token")
+        if _featureless(record_schema) and not edge.features:
+            # Board edges (~3.500 per observation) carry no features: every
+            # field is a ref, an index or empty, so there is nothing to
+            # validate (docs/ia, Velocidade).
+            relationships.append(
+                VectorizedRelationship.model_construct(
+                    source_ref=edge.source_ref,
+                    target_ref=edge.target_ref,
+                    source_index=index_by_ref[edge.source_ref],
+                    target_index=index_by_ref[edge.target_ref],
+                    kind=edge.kind,
+                    numeric=(),
+                    numeric_valid=(),
+                    categorical=(),
+                )
+            )
+            continue
         numeric, valid, categorical = TensorFeatureSchema._values(
             record_schema, edge.features, training=training
         )
-        if edge.source_ref not in index_by_ref or edge.target_ref not in index_by_ref:
-            raise ValueError("relationship reference does not identify a token")
         relationships.append(
             VectorizedRelationship(
                 source_ref=edge.source_ref,
@@ -746,6 +763,10 @@ def _vectorize_graph(
             )
         )
     return tuple(tokens), tuple(relationships)
+
+
+def _featureless(record_schema: RecordFeatureSchema) -> bool:
+    return not (record_schema.numeric or record_schema.hashed or record_schema.categorical)
 
 
 class TensorFeatureSchema(_Frozen):

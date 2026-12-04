@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v67 · 04/12** — Suas decisões das 14h30: apagar as partidas antigas quando o degrau 1 for aprovado; relações entre unidades só depois do treino (→ Decisões do Jonathan).
 - **v66 · 04/12** — Mais duas suposições escondidas achadas e corrigidas: coluna fixa no treino e página de acompanhamento cega para a h1 (→ Como evitamos falhas silenciosas).
 - **v65 · 04/12** — Gravação ~1,5× mais rápida, gravando exatamente o mesmo (→ Velocidade).
 - **v64 · 04/12** — Degrau 1 começou às 12h35 nas duas máquinas: regra de bolso contra regra de bolso, gravando a escolha dela, quem ganha e a lista de lances (→ Geração de partidas, Velocidade).
@@ -724,9 +725,9 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 04/12 | São 32 heróis no jogo, não 33. |
 | 04/12 | Plano por degraus: começar pela geração mais simples e evoluir. |
 | 04/12 | Toda mudança no fluxo de geração é medida antes e depois, para não piorar sem decidir. |
-| 04/12 | As partidas antigas ficam até a primeira geração nova funcionar; depois são apagadas com o seu ok. |
+| 04/12 | As partidas antigas (g0 a g7, tabela cega) são apagadas quando o degrau 1 for aprovado (seu ok às 14h30). Ficam as redes já treinadas e o código do bot ao vivo. |
 | 04/12 | O bot ao vivo segue com a `policy-exp-c` até uma rede nova vencê-la. |
-| 04/12 | Relações entre unidades (caminho, linha de visão, ameaça): decidir depois, porque custam velocidade. |
+| 04/12 | Relações entre unidades (caminho, linha de visão, ameaça): decidir depois do resultado do primeiro treino do degrau 1 ("antes do treino está cedo para dizer"), porque custam velocidade. |
 
 ## Como o bot funciona
 

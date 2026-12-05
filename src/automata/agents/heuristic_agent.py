@@ -1581,7 +1581,7 @@ def _play_out(
     inner = HeuristicAgent(seed=0, live_hints=agent._live_hints, try_options=False)
     try:
         trial = clone_state(state)
-        session = GameSession(trial)
+        session = GameSession(trial, create_rollback_snapshots=False)
         result = session.advance(
             InputResponse(request_id=request.id, selection=selection_value(option)),
             stop_before_step=_action_over,

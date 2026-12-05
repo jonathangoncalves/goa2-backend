@@ -275,7 +275,8 @@ def continue_game(
     if state.execution_context.pop("harness_planning_checkpoint", None):
         state.pending_inputs = {}
 
-    session = GameSession(state)
+    # Automated play never rolls back; snapshots were ~10% of a game (05/12).
+    session = GameSession(state, create_rollback_snapshots=False)
     boundaries = (
         StableBoundaryTracker(state, boundary_observer) if boundary_observer is not None else None
     )

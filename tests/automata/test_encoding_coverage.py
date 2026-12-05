@@ -53,6 +53,7 @@ CONSTANT_ALLOWED = {
     ("EFFECT", "stat_value"),
     ("EFFECT", "scope_range"),
     ("MARKER", "marker_type"),
+    ("MARKER", "value"),  # no marker at all in this game since the 05/12 heuristic changes
     # Placeholders the encoder never computes yet (pending decision: they need
     # pathfinding per unit pair, a generation-speed cost).
     *(

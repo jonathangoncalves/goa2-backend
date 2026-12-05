@@ -32,6 +32,8 @@ from goa2.domain.input import InputRequestType
 # v5 (05/12/2026), stable value v3: Snorri's runes, which one sits below each
 # turn slot and which one is active now; v4 only counted them, so neither the
 # network nor the search could learn how to lay them or play around them.
+# Also the initiative coin from the viewer's side (OWN/ENEMY): the network
+# only had its color (RED/BLUE), and it is never told its own color.
 TensorSchemaID = Literal["goa2-tensor-features-v5"]
 TensorSchemaVersion = Literal[5]
 TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v5"
@@ -42,7 +44,7 @@ StableValueTensorSchemaVersion = Literal[3]
 STABLE_VALUE_TENSOR_SCHEMA_ID: StableValueTensorSchemaID = "goa2-stable-value-tensor-v3"
 STABLE_VALUE_TENSOR_SCHEMA_VERSION: StableValueTensorSchemaVersion = 3
 STABLE_VALUE_TENSOR_SCHEMA_DIGEST = (
-    "20486ea93465cc43d35d3fe5c4e3be565cea1752b101ef2fae10fe10b2b14cbf"
+    "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c"
 )
 
 _RESERVED = ("PAD", "UNK", "MISSING")
@@ -358,6 +360,7 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
                 _c("game_type", *V3.GAME_TYPES_V3),
                 _c("phase", *V3.GAME_PHASES_V3),
                 _c("tie_breaker_team", "RED", "BLUE"),
+                _c("tie_breaker_relation", "OWN", "ENEMY"),
             ),
         ),
         _record(

@@ -37,7 +37,7 @@ from goa2.engine.phases import resolve_next_action
 from goa2.engine.setup import GameSetup
 
 MAP = str(Path("src/goa2/data/maps/forgotten_island.json"))
-DECISION_DIGEST = "d17a97278614c01c93a76ad15248ed118fb116f3f6bf43736ef344ebe5047fee"
+DECISION_DIGEST = "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3"
 
 
 def _planning_state(*, two_per_team: bool = False):
@@ -100,7 +100,7 @@ def test_value_schema_is_distinct_pinned_and_leaves_released_decision_schema_unc
     assert value.observation_schema_version == 1
     assert value.graph_observation_schema_version == 2
     assert value.digest == STABLE_VALUE_TENSOR_SCHEMA_DIGEST
-    assert value.digest == "20486ea93465cc43d35d3fe5c4e3be565cea1752b101ef2fae10fe10b2b14cbf"
+    assert value.digest == "842328b1cd43866ff7db2bd0ddbb3fd3d8ea9f94923b08204f89dd73b59d466c"
     assert value.digest != decision.digest
     assert value.tokens == decision.tokens
     assert value.relationships == decision.relationships
@@ -527,3 +527,30 @@ def test_snorri_runes_reach_the_network_by_slot_and_turn() -> None:
     assert np.isin(
         heroes[:, ix("HERO", "active_rune")], [2, ix("HERO", "active_rune", "ANVIL")]
     ).all()
+
+
+def test_the_initiative_coin_reaches_the_network_from_the_viewer_side() -> None:
+    """05/12: the network saw the coin's color but is never told its own, so
+    v5 adds who holds it from the viewer's side; the color stays (Ignatia's
+    blue/orange text reads it)."""
+    from automata.scripts.train_gen1_npz import _schema_index as ix
+    from automata.training.native_npz import batch_arrays
+
+    state = _planning_state()
+    state.tie_breaker_team = TeamColor.RED
+    seen = {}
+    for viewer, team in (("hero_wasp", TeamColor.RED), ("hero_arien", TeamColor.BLUE)):
+        observation = _value_observation(state, viewer=viewer, team=team)
+        arrays = batch_arrays(
+            collate_stable_values([observation], schema=StableValueTensorSchema.current())
+        )
+        row = arrays["t/GLOBAL/categorical"][0][0]
+        seen[team] = (
+            int(row[ix("GLOBAL", "tie_breaker_relation")]),
+            int(row[ix("GLOBAL", "tie_breaker_team")]),
+        )
+    assert seen[TeamColor.RED][0] == ix("GLOBAL", "tie_breaker_relation", "OWN")
+    assert seen[TeamColor.BLUE][0] == ix("GLOBAL", "tie_breaker_relation", "ENEMY")
+    assert (
+        seen[TeamColor.RED][1] == seen[TeamColor.BLUE][1] == ix("GLOBAL", "tie_breaker_team", "RED")
+    )

@@ -38,6 +38,7 @@ TOKEN_FIELDS = {
         "lane_count",
         "playable_tile_count",
         "tie_breaker_team",
+        "tie_breaker_relation",
     },
     "TEAM": {
         "team_id",
@@ -285,7 +286,7 @@ def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(sc
 
 
 def test_v2_decision_context_vocabularies_are_literal_frozen_snapshots(schema: Any) -> None:
-    assert schema.digest == "d17a97278614c01c93a76ad15248ed118fb116f3f6bf43736ef344ebe5047fee"
+    assert schema.digest == "2621c42428d9b48279aeb5ac0bc1bd60edd32ae04f28ac995c8756d78187f0a3"
     assert set(feature_schema_contracts.DECISION_CONTEXT_REQUEST_TYPES_V2) == {
         item.value for item in InputRequestType
     }

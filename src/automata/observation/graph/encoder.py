@@ -84,6 +84,13 @@ def _items(value: object) -> Iterable[tuple[str, Any]]:
     return sorted(_mapping(value).items(), key=lambda item: str(item[0]))
 
 
+def _side(team: object, perspective: object) -> str | None:
+    """OWN or ENEMY for ``team`` seen from ``perspective``; None without one."""
+    if team is None or perspective is None:
+        return None
+    return "OWN" if team == perspective else "ENEMY"
+
+
 def _rune(slots: Mapping[str, Any], turn: object) -> str | None:
     """The rune below turn slot ``turn`` (upper-cased), None when there is none."""
     rune = slots.get(str(turn))
@@ -227,6 +234,11 @@ class _GraphBuilder:
                     not bool(_mapping(tile).get("is_terrain")) for tile in tiles.values()
                 ),
                 "tie_breaker_team": self.public.get("tie_breaker_team"),
+                # The same coin from the viewer's side: the network is told
+                # "mine/enemy", never its own color (05/12).
+                "tie_breaker_relation": _side(
+                    self.public.get("tie_breaker_team"), self.snapshot.viewer.perspective_team
+                ),
             },
         )
         pieces = _mapping(self.public.get("hero_pieces"))

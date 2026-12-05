@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v86 · 05/12** — Quanto vale cada coisa nas partidas do degrau 1: moedas e upgrades pesam no começo e somem no fim; a onda, com vidas iguais, não pesa (→ A nota no fim da simulação).
 - **v85 · 05/12** — Regra da praia revertida, a seu pedido (→ Decisões do Jonathan, Partidas avaliadas com você).
 - **v84 · 05/12** — A regra da praia é proposta minha, não decisão sua (eu tinha registrado como aprovada) (→ A regra de bolso hoje, Partidas avaliadas com você).
 - **v83 · 05/12** — Por que o NebKher morreu sem defender (renascer o trazia de volta à praia) e a regra da praia: com a luta na própria praia, quem está longe volta (→ Partidas avaliadas com você, A regra de bolso hoje).
@@ -729,6 +730,27 @@ A nota rápida decide a carta quando a busca não tem certeza e joga por todos o
 | Rede `all-g3-model` (referência) | 68,8% | 0,550 |
 
 Pesos, em vidas: zona de wave 1,78; lacaio 0,39 (por unidade); moeda 0,03. Abater um herói (1 vida + moedas) vale ~2,5 lacaios; o número sai das partidas, não de preferência nossa. No confronto (`FittedMaterialLeafEvaluator`, `gen1_arena --mode fitted`, `runs/scripts/night_fitted.sh`) empatou, 30 de 60. Depois de levar push, os heróis com a nota nova ficaram a 1,1 casa da wave, contra 1,95; mataram 12 lacaios, contra 10. Muda o comportamento no sentido esperado, mas não ganha mais partidas: a nota de material ficou como está. A rede no fim (bot híbrido) já faz isso sozinha (→ Treinos e resultados, confrontos).
+
+**Ajuste de novo, nas partidas do degrau 1 (05/12),** com nível e itens, a pedido seu (você perguntou se a conta leva em conta as moedas e os upgrades do inimigo). Regressão logística nas linhas de valor de 4.000 partidas da h2 (regra de bolso contra regra de bolso), conferida em outras 1.000 (`runs/scripts/fit_weights.py`):
+
+| Nota | Acerta quem ganha | Erro da probabilidade |
+|---|---|---|
+| Nota de material (a de hoje) | 65,8% | 0,599 |
+| Só vidas | 66,9% | 0,580 |
+| Vidas, moedas, lacaios ajustados | 67,1% | 0,580 |
+| + nível e itens | 67,4% | 0,579 |
+
+Pesos em vidas, por fase:
+
+| | Moeda | Nível (somado no time) | Item | Lacaio |
+|---|---|---|---|---|
+| Rounds 1–3 | 0,27 | 0,40 | 0,33 | −0,31 |
+| Rounds 4–6 | 0,04 | 0,29 | 0,08 | 0,09 |
+| Round 7+ | ~0 | ~0 | ~0 | 0,27 |
+
+- Moedas e upgrades pesam no começo (um nível a mais vale ~0,4 vida nos rounds 1–3) e quase nada no fim; no todo, somar nível e itens melhora a previsão pouco (67,1% → 67,4%).
+- A onda: com a luta na praia azul o vermelho ganha 54,5%, na vermelha 45%; mas com as vidas iguais, a posição da onda não muda nada (~50% em todo caso, separado por fase e por ondas restantes). Quem empurra é quem está matando heróis. Diferente do ajuste de 01/12 (onda 1,78, em partidas g0–g3, já apagadas).
+- Ressalva: são pesos de como a regra de bolso joga, não de como um bom jogador joga. A rede de valor já vê moedas, nível, itens e cartas.
 
 ## Partidas avaliadas com você
 

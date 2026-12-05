@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v71 · 05/12** — Tabela v4 resolve a defesa (54% → 96%, no teto); escolha de carta caiu para 53% nesta rodada, provavelmente treino curto; degrau 1 aguarda a h2-b (→ Treinos e resultados).
 - **v70 · 04/12** — Segunda rede do degrau 1: carta 72% (perto do teto), defesa parada em 54%; tabela v4 leva à rede os números da pergunta (valor do ataque, defesa de cada carta, valor de cada ação); geração h2 e treinos do fim de semana (→ O que a rede enxerga, Treinos e resultados, Geração de partidas).
 - **v69 · 04/12** — Ideias para quando o modelo estiver sólido: jogar contra ele, níveis de dificuldade e chance de vitória ao vivo (→ Para quando tivermos um modelo sólido).
 - **v68 · 04/12** — Primeira rede do degrau 1: imita a regra de bolso em 72% (teto ~79%), acerta quem ganha em 78%; escolha de carta ainda em 52% (→ Treinos e resultados).
@@ -411,6 +412,18 @@ Imitação por tipo de decisão, ao lado do acaso, da regra boba "sempre a 1ª o
 | Total | 72,4% | **80,2%** | ~79% |
 
 Mais partidas resolveram a escolha de carta (perto do teto) e a de casa. A defesa não se mexeu: faltava informação, não partida, e a v4 corrige. Em "escolher carta (outros pedidos)" a regra de bolso pega sempre a 1ª da lista em caso de empate, e a rede não vê a posição na lista; não vale como sinal de leitura do jogo.
+
+**Terceira rede (`h2-a-model`, tabela v4, 05/12 1h26):** mesma receita, 4.606 partidas de treino da h2, 8.000 passos; conferida em 512 partidas separadas da h2 (186.237 decisões). Erro das jogadas 0,53; quem ganha 74,6% (erro 0,548). São outras partidas separadas, então os números não comparam direto com a h1-b.
+
+| Tipo | h1-b (v3) | **h2-a (v4)** | Teto |
+|---|---|---|---|
+| **Carta ou passar (defesa)** | 53,7% | **96,2%** | 96,2% |
+| Escolher a ação da carta | 97,0% | 95,2% | 99,8% |
+| Escolher a carta (planejamento) | 71,5% | 53,3% | 78,7% |
+| Escolher casa | 80,5% | 81,5% | (ordem) |
+| Total | 80,2% | 76,8% | ~79% |
+
+A defesa foi ao teto: era mesmo falta do valor do ataque. A escolha de carta caiu para 53%, e a curva de treino sugere o motivo: na h1-b, o erro das jogadas despencou entre os passos 5.000 e 6.000 (0,566 → 0,479), o ponto em que a rede "pegou" a escolha de carta; na h2-a a queda veio mais tarde e ainda estava em curso no passo 8.000 (0,554 → 0,518 → 0,493). A h2-b (12.000 partidas, 16.000 passos) confirma ou desmente.
 
 **Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 

@@ -74,6 +74,12 @@ _LIVE_OPENING_CARD_IDS = frozenset(
     {"prepare_spells", "inscribe_the_runes", "equilibrium", "trailblazer"}
 )
 _LIVE_OPENING_BONUS = 1.5
+# Widget's Pyro comes only from Dragon Bond, placed within its radius; without
+# it his green and blue skills do nothing (game 4aa7a270ccab: 8 of them played
+# for the move alone). Not an opening card: placed in the base it is useless
+# (Jonathan, 05/12), so the push holds while Pyro is out of play and the
+# radius reaches a battle zone.
+_PYRO_CARD_ID = "dragon_bond"
 # Fast travel usually beats walking (Jonathan, 29/11/2026), unless walking
 # reaches another zone holding enemy units or the card's movement does
 # something of its own.
@@ -318,6 +324,8 @@ class HeuristicAgent:
         """``actions``: what the card can do now."""
         hint = 0.0
         if state.round == 1 and card.id in _LIVE_OPENING_CARD_IDS:
+            hint += _LIVE_OPENING_BONUS
+        if card.id == _PYRO_CARD_ID and _pyro_wanted(state, card, positions):
             hint += _LIVE_OPENING_BONUS
         if not self._engaged(state, hero, positions):
             if ActionType.MOVEMENT in actions:
@@ -1643,6 +1651,24 @@ _PLAY_OUT_STEPS = 30
 # a plain minion with its coins: a mode that defeats something now still
 # edges one that only relocates (Gydion's Magic Missile over Expeditious Retreat).
 _TRIAL_ZONE_SCALE = 20.0
+
+
+def _pyro_wanted(state: GameState, card: Card, positions: list[Any]) -> bool:
+    """Pyro is out of play and ``card``'s radius around the hero reaches a
+    battle zone (ponytail: base radius, item bonuses ignored)."""
+    from goa2.domain.models.enums import TokenType
+
+    if any(str(t.id) in state.entity_locations for t in state.token_pool.get(TokenType.PYRO, [])):
+        return False
+    radius = card.radius_value or 0
+    topology = get_topology_service()
+    for zone_id in set(state.battle_zones.values()):
+        zone = state.board.zones.get(zone_id)
+        if zone is not None and any(
+            topology.distance(p, h, state) <= radius for p in positions for h in zone.hexes
+        ):
+            return True
+    return False
 
 
 def _idle_in_base(state: GameState, hero: Hero, positions: list[Any]) -> bool:

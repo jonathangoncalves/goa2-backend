@@ -987,3 +987,31 @@ def test_a_choose_one_mode_is_scored_by_what_it_does() -> None:
         HeuristicAgent(seed=s, live_hints=True).choose_input(state, request) for s in range(40)
     }
     assert picks == {1, 2}
+
+
+def test_widget_wants_pyro_near_the_fight_not_at_home() -> None:
+    """05/12: Widget never played Dragon Bond, so Pyro never came and his Pyro
+    skills only moved him. The push holds near a battle zone with Pyro out of
+    play; in the base it is useless (Jonathan)."""
+    from goa2.domain.models.enums import TokenType
+
+    state = GameSetup.create_game(DEFAULT_MAP, ["Widget"], ["Min"], game_type="LONG", seed=1)
+    widget = state.get_hero(HeroID("hero_widget"))
+    assert widget is not None
+    bond = next(c for c in widget.deck if c.id == "dragon_bond")
+    agent = HeuristicAgent(seed=0, live_hints=True)
+
+    def bonus() -> float:
+        here = state.get_positions("hero_widget")
+        return agent._live_card_hint(state, widget, bond, here, {ActionType.SKILL})
+
+    state.battle_zones = {lane: "Mid" for lane in state.battle_zones}
+    assert bonus() == 0.0  # at home, the fight in Mid: no push
+
+    free = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+    state.place_entity("hero_widget", free[0])
+    assert bonus() > 0.0  # in the fight without Pyro: push
+
+    pyro = state.token_pool[TokenType.PYRO][0]
+    state.place_entity(str(pyro.id), free[1])
+    assert bonus() == 0.0  # Pyro already in play

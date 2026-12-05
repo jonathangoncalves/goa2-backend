@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v78 · 05/12** — Pesado imune não atrai mais, nem a uma morte de abrir: três bots parados no pesado sem matar o protetor (→ A regra de bolso hoje, Decisões do Jonathan).
 - **v77 · 05/12** — Geração parada até corrigir os heróis novos; NebKher ri sem ser perguntado; lista das perguntas de sim/não que sobram (→ A regra de bolso hoje, Geração de partidas, Decisões do Jonathan).
 - **v76 · 05/12** — Sim/não prefere "sim" (NebKher sem rir); o round 2 da partida de teste foi jogado antes das correções da v75 (→ A regra de bolso hoje).
 - **v75 · 05/12** — Correções da partida com heróis novos: Razzle sai da base, habilidade que não muda nada vale zero, e a busca volta a ouvir a regra de bolso depois de descartar a favorita (→ A busca, A regra de bolso hoje).
@@ -669,6 +670,7 @@ Também desde 05/12 (`d59f8d8`): quando a busca descarta a favorita da regra de 
 - Herói de várias peças (Razzle): andar e viagem rápida valem o que a melhor peça ganha com eles (05/12, `d59f8d8`). Antes essa conta era pulada e valia a nota fixa, em que qualquer habilidade (4) ganhava da viagem rápida (3,5): a Razzle trocava de lugar com um aliado dentro da base em vez de sair.
 - Pergunta de sim/não: "sim" vale 1 e "não" vale 0 (05/12). A regra de bolso já respondia "sim" pela ordem da lista, mas a busca desempatava no ruído e o NebKher jogou a Diabolical Laughter sem rir, duas vezes. A risada agora nem é perguntada (abaixo); as perguntas de sim/não que sobram são todas de cartas finais (nível 8): Arien, Cutter, Garrus, Gydion, Min, Silverarrow, Swift, Tigerclaw, Wasp, Widget e Wuk. Em todas, "não" só deixa de fazer o bônus da carta.
 - Risada do NebKher automática no motor (05/12, `goa2/engine/steps/effects.py`, `LaughStep`): quem joga a Diabolical Laughter sempre ri. A carta diz "you may", mas recusar desperdiça a carta e rir não custa nada. Vale só neste ramo (servidor de teste e geração); o jogo principal ainda pergunta.
+- Lacaio pesado imune nunca atrai os heróis, nem quando só um lacaio o protege (05/12). A exceção de 02/12 fazia o pesado atrair tanto quanto o protetor; como a posição mede a distância até o inimigo mais próximo, no round 6 da partida `8ea6a1597695` Mrak, NebKher e Trinkets ficaram os três colados no pesado vermelho e ninguém foi matar o lacaio que o protegia, então a onda nunca virava. O protetor, um lacaio comum, continua atraindo; quando ele cai, o pesado passa a atrair.
 - Habilidade que não muda nada vale o mesmo que ficar parado (05/12): se o texto da habilidade é só de efeitos automáticos, ela é testada numa cópia do jogo, passo a passo; se nenhum passo muda o jogo, não conta como habilidade (Crowd Control da Razzle com uma peça só). Habilidade que muda algo inútil (trocar com aliado na base) não é pega: isso já seria julgar estilo. Custo: ~5% do tempo da regra de bolso.
 - Viagem rápida: qualquer destino vale mais que pular. Renasce sempre que pode (29/11).
 - "Escolha um": não prefere nenhuma opção (01/12, `2e5a2da`).
@@ -764,7 +766,7 @@ Na 4ª sobraram erros pequenos. Fim dos ajustes à mão: daqui o bot aprende soz
 - Menor, de novo: com o Mystic Saplings (R7T1), o Wuk move a mesma árvore duas vezes.
 
 **8ª, de Brogan (02/12, `a2ba34c5f9d7`)**, a primeira contra o bot híbrido; encerrada a pedido. Dos 12 pontos que você levantou, 2 eram erro de regra:
-- Corrigido (`51cb4b1`): bots se aproximavam de lacaio pesado imune como se fosse alvo; agora ele só conta se uma morte abrir a imunidade (no máximo 1 lacaio o protegendo). O menu de magias do Gydion oferecia viagem rápida sem destino seguro, e o turno acabava sem nada.
+- Corrigido (`51cb4b1`): bots se aproximavam de lacaio pesado imune como se fosse alvo; agora ele só conta se uma morte abrir a imunidade (no máximo 1 lacaio o protegendo). Revisto em 05/12: essa exceção virou ímã (abaixo, em A regra de bolso hoje). O menu de magias do Gydion oferecia viagem rápida sem destino seguro, e o turno acabava sem nada.
 - Rewind (`e43162c`): a correção da viagem rápida apertava também a conferência das respostas gravadas, e o rewind para a decisão 338 travava ("Cannot commit card in RESOLUTION phase"). Agora só a oferta muda.
 - Explicado, sem erro: os descartes do Brogan vieram da Suppress da Swift (R3T2) e da Reload! (R4T3). O Tigerclaw guardou a Dodge, e o azul não tinha ouro para subir de nível na R2.
 - Mad Dash e Bullrush terminando ao lado de pesado imune, ou do Tigerclaw imune a ataques pela prateada, seguiam a auditoria do projeto original; você confirmou a regra contrária depois (→ Decisões do Jonathan, 02/12).
@@ -828,6 +830,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 04/12 | Trava de núcleos desligada no fim de semana (sexta 19h20): 100% para a geração até você avisar que voltou a trabalhar. |
 | 05/12 | Os outros 14 heróis entram ainda no degrau 1, quando eu achar que vale (depois de o degrau 1 passar com os 18): antes, partidas de bot só com os heróis novos para achar travamentos; depois, conferência da imitação herói por herói. Você pode jogar algumas partidas só com heróis novos para testar. |
 | 05/12 | Geração parada (PC e Mac) até corrigir os heróis novos. NebKher ri sem ser perguntado. |
+| 05/12 | Lacaio pesado imune não atrai nem a uma morte de abrir (revê a exceção pedida em 02/12): os bots ficavam no pesado e não levavam a onda. |
 
 ## Para quando tivermos um modelo sólido
 

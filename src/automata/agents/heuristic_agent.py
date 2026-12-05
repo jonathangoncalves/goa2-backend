@@ -315,12 +315,22 @@ class HeuristicAgent:
         hint = 0.0
         if state.round == 1 and card.id in _LIVE_OPENING_CARD_IDS:
             hint += _LIVE_OPENING_BONUS
-        if not self._enemy_hero_in_reach(state, hero, positions):
+        if not self._engaged(state, hero, positions):
             if ActionType.MOVEMENT in actions:
                 hint += _LIVE_ADVANCE_BONUS
             if card.primary_action == ActionType.ATTACK and ActionType.ATTACK not in actions:
                 hint -= _LIVE_KEEP_ATTACK_PENALTY
         return hint
+
+    def _engaged(self, state: GameState, hero: Hero, positions: list[Any]) -> bool:
+        """Close enough to the fight that a skill may beat moving: an enemy hero
+        within contact distance. Never from the hero's own base while the fight
+        is not beside it: Tali, respawned, spent three turns placing ice at
+        home with the fight in Mid (05/12). The fight never reaches the base;
+        the beach next to it may, and then the base is in the fight's reach."""
+        if _idle_in_base(state, hero, positions):
+            return False
+        return self._enemy_hero_in_reach(state, hero, positions)
 
     def _enemy_hero_in_reach(self, state: GameState, hero: Hero, positions: list[Any]) -> bool:
         enemy_color = TeamColor.BLUE if hero.team == TeamColor.RED else TeamColor.RED
@@ -952,7 +962,7 @@ class HeuristicAgent:
         if (
             self._live_hints
             and gain > 0
-            and not self._enemy_hero_in_reach(state, hero, state.get_positions(str(hero.id)))
+            and not self._engaged(state, hero, state.get_positions(str(hero.id)))
         ):
             # Away from the fight, a move that gets the hero anywhere closer
             # (toward the enemy throne or the nearest enemy) beats a skill.
@@ -1507,6 +1517,20 @@ def _copied_primary_card(state: GameState, hero: Hero, card: Card) -> Card | Non
         (c for c in [*hero.played_cards, *hero.discard_pile] if c is not None and c.id == card_id),
         None,
     )
+
+
+def _idle_in_base(state: GameState, hero: Hero, positions: list[Any]) -> bool:
+    """In its own base (the zone where its team respawns) with no fight in a
+    zone beside it."""
+    from goa2.domain.models.spawn import SpawnType
+
+    for zone_id, zone in state.board.zones.items():
+        if any(sp.type == SpawnType.HERO and sp.team == hero.team for sp in zone.spawn_points):
+            if not any(p in zone.hexes for p in positions):
+                return False
+            fights = set(state.battle_zones.values())
+            return not fights & {zone_id, *zone.neighbors}
+    return False
 
 
 def _battle_zone_distances(state: GameState) -> dict[str, int]:

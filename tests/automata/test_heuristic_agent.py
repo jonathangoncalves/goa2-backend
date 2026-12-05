@@ -923,3 +923,33 @@ def test_a_yes_no_prompt_prefers_doing_the_optional_part() -> None:
         state, request, request.options[0]
     )
     assert agent.choose_input(state, request) == "YES"
+
+
+def test_in_its_own_base_a_hero_is_engaged_only_when_the_fight_is_beside_it() -> None:
+    """05/12: Tali spent three turns placing ice at home with the fight in Mid.
+    Next to the base (the beach) the fight may still keep a hero there."""
+    from goa2.engine.topology import get_topology_service
+
+    state = GameSetup.create_game(DEFAULT_MAP, ["Tali"], ["Min"], game_type="LONG", seed=1)
+    tali = state.get_hero(HeroID("hero_tali"))
+    assert tali is not None
+    own = state.get_positions("hero_tali")
+    beach = state.board.zones["RedBeach" if tali.team == TeamColor.RED else "BlueBeach"]
+    topology = get_topology_service()
+    near = min(
+        (
+            h
+            for h in beach.hexes
+            if state.board.get_tile(h) and not state.board.get_tile(h).is_obstacle
+        ),
+        key=lambda h: topology.distance(own[0], h, state),
+    )
+    state.place_entity("hero_min", near)
+    agent = HeuristicAgent(seed=0, live_hints=True)
+    assert agent._enemy_hero_in_reach(state, tali, own)
+
+    state.battle_zones = {lane: "Mid" for lane in state.battle_zones}
+    assert not agent._engaged(state, tali, own)  # fight far away: leave the base
+
+    state.battle_zones = {lane: beach.id for lane in state.battle_zones}
+    assert agent._engaged(state, tali, own)  # fight on the beach beside it

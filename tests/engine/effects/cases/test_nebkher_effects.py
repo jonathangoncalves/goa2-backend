@@ -1330,29 +1330,12 @@ def _laughter_state() -> GameState:
 
 
 @pytest.mark.effect_flow
-def test_diabolical_laughter_declined_does_nothing() -> None:
-    state = _laughter_state()
-    _add_illusion_pool(state)
-
-    run = run_card(state, NEB)
-    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("NO")
-    run.finish()
-
-    assert not any(
-        BoardEntityID(str(t.id)) in state.entity_locations
-        for t in state.token_pool[TokenType.ILLUSION]
-    )
-
-
-@pytest.mark.effect_flow
 def test_diabolical_laughter_place_bullet_then_stop() -> None:
     state = _laughter_state()
     _add_illusion_pool(state)
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_NUMBER).choose(2)  # place bullet
     run.expect_input(InputRequestType.SELECT_HEX).choose(Hex(q=2, r=1, s=-3))
     run.expect_input(InputRequestType.SELECT_NUMBER).skip()  # stop early
@@ -1370,7 +1353,6 @@ def test_diabolical_laughter_can_choose_three_times_with_repeats() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     for hex_ in [
         Hex(q=2, r=1, s=-3),
         Hex(q=1, r=0, s=-1),
@@ -1390,7 +1372,6 @@ def test_diabolical_laughter_swap_self_with_illusion() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_NUMBER).choose(1)  # swap bullet
     run.expect_input(InputRequestType.SELECT_UNIT_OR_TOKEN).choose("illusion_1")
     run.expect_input(InputRequestType.SELECT_NUMBER).skip()
@@ -1409,7 +1390,6 @@ def test_diabolical_laughter_swaps_two_resolved_enemy_cards() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_NUMBER).choose(3)  # card-swap bullet
     run.expect_input(InputRequestType.SELECT_UNIT).choose("hero_enemy")
     run.expect_input(InputRequestType.SELECT_CARD).choose("enemy_t1")
@@ -1434,7 +1414,6 @@ def test_diabolical_laughter_card_swap_needs_two_resolved_cards() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     # Bullet 3 has no legal target: the menu (if shown) must not offer it,
     # so choosing it must be impossible. We just verify the iteration can
     # be declined cleanly.
@@ -1472,7 +1451,6 @@ def test_ultimate_fires_immediately_after_laugh() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     # Ultimate fires BEFORE the choose-up-to-three menu: the enemy picks
     # which card to discard.
     run.expect_input(InputRequestType.SELECT_CARD)
@@ -1496,7 +1474,6 @@ def test_ultimate_defeats_enemy_with_empty_hand() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_NUMBER).skip()
     run.finish()
 
@@ -1513,7 +1490,6 @@ def test_ultimate_does_not_fire_without_passive_state() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_NUMBER).skip()
     run.finish()
 
@@ -1540,7 +1516,6 @@ def test_ultimate_hits_all_enemy_heroes_in_radius() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_CARD)
     assert run.latest_request.player_id == "hero_enemy_a"
     run.choose("a_hand")
@@ -1567,7 +1542,6 @@ def test_ultimate_excludes_immune_enemy_heroes() -> None:
 
     run = run_card(state, NEB)
     run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
-    run.expect_input(InputRequestType.CONFIRM_PASSIVE).choose("YES")
     run.expect_input(InputRequestType.SELECT_NUMBER).skip()
     run.finish()
 

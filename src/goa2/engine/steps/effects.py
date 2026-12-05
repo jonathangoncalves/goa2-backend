@@ -787,17 +787,19 @@ class OfferPassiveStep(GameStep):
 
 
 class LaughStep(GameStep):
-    """NebKher's diabolical laugh: a YES/NO confirm routed to the acting hero.
+    """NebKher's diabolical laugh, performed without asking.
 
-    On YES: stores True under ``output_key``, emits HERO_LAUGHED, and fires
-    AFTER_LAUGH passives immediately — before any steps queued after this one
-    (the ultimate reacts to the laugh itself, not the rest of the action).
-    On NO: nothing happens (downstream steps gate on ``output_key``).
+    The card says "you may", but a hero who plays the skill always laughs:
+    declining wastes the card and laughing costs nothing (decided 05/12; it
+    was a YES/NO confirm). Stores True under ``output_key``, emits
+    HERO_LAUGHED, and fires AFTER_LAUGH passives immediately — before any
+    steps queued after this one (the ultimate reacts to the laugh itself, not
+    the rest of the action).
     """
 
     type: StepType = StepType.LAUGH
     output_key: str = "laughed"
-    prompt: str = "Laugh diabolically?"
+    prompt: str = "Laugh diabolically?"  # unused; kept so saved games still load
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         if self.should_skip(context):
@@ -807,37 +809,18 @@ class LaughStep(GameStep):
         if not actor_id:
             return StepResult(is_finished=True)
 
-        if self.pending_input:
-            choice = self.pending_input.get("selection")
-            if choice != "YES":
-                logger.debug("   [LAUGH] Player declined to laugh.")
-                return StepResult(is_finished=True)
-
-            context[self.output_key] = True
-            from goa2.domain.models.enums import PassiveTrigger
-
-            return StepResult(
-                is_finished=True,
-                events=[
-                    GameEvent(
-                        event_type=GameEventType.HERO_LAUGHED,
-                        actor_id=actor_id,
-                    )
-                ],
-                new_steps=[CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_LAUGH.value)],
-            )
+        context[self.output_key] = True
+        from goa2.domain.models.enums import PassiveTrigger
 
         return StepResult(
-            requires_input=True,
-            input_request=create_input_request(
-                request_type=InputRequestType.CONFIRM_PASSIVE,
-                player_id=actor_id,
-                prompt=self.prompt,
-                options=[
-                    InputOption(id="YES", text="Yes"),
-                    InputOption(id="NO", text="No"),
-                ],
-            ),
+            is_finished=True,
+            events=[
+                GameEvent(
+                    event_type=GameEventType.HERO_LAUGHED,
+                    actor_id=actor_id,
+                )
+            ],
+            new_steps=[CheckPassiveAbilitiesStep(trigger=PassiveTrigger.AFTER_LAUGH.value)],
         )
 
 

@@ -30,9 +30,14 @@ def test_noise_does_not_override_the_prior() -> None:
 
 def test_a_clear_advantage_overrides_the_prior() -> None:
     root = _root(
-        {"move": [0.40, 0.42, 0.41, 0.39], "hold": [0.70, 0.72, 0.71, 0.69], "skill": [0.5]}
+        {"move": [0.40, 0.42, 0.41, 0.39] * 2, "hold": [0.70, 0.72, 0.71, 0.69] * 2, "skill": [0.5]}
     )
     assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "hold"
+
+
+def test_a_clear_advantage_on_too_few_rollouts_does_not_override() -> None:
+    root = _root({"move": [0.40, 0.42], "hold": [0.70, 0.72], "skill": [0.5]})
+    assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "move"
 
 
 def test_an_unexplored_favourite_falls_back_to_the_most_visited() -> None:
@@ -47,5 +52,5 @@ def test_among_equally_rated_actions_the_search_decides() -> None:
 
 
 def test_a_tiny_gap_between_noiseless_actions_is_not_evidence() -> None:
-    root = _root({"move": [0.500] * 4, "hold": [0.505] * 4, "skill": [0.5]})
+    root = _root({"move": [0.500] * 8, "hold": [0.505] * 8, "skill": [0.5]})
     assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "move"

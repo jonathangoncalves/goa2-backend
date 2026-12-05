@@ -379,6 +379,10 @@ def _state_fingerprint(state: GameState) -> _Fingerprint:
 # Smallest value gap (values in [0, 1]) that ``choose_root_action`` treats as
 # evidence against the prior's favourite.
 _EVIDENCE_FLOOR = 0.02
+# Fewer rollouts than this measure no spread worth trusting: a busy machine
+# once gave each option ~2, and one lucky "hold" overrode the prior (Mrak,
+# game b2b29f57f0ea, 05/12).
+_EVIDENCE_MIN_VISITS = 8
 
 
 def choose_root_action(
@@ -392,8 +396,8 @@ def choose_root_action(
     Without ``evidence_z`` (or a prior): the robust child, most visits, ties to
     the higher Q, then the caller's order. With it: the prior's favourite (the
     robust child among equally rated ones), unless the best-valued action
-    explored at least twice beats it by more than ``evidence_z`` standard
-    errors of the two means.
+    beats it by more than ``evidence_z`` standard errors of the two means,
+    both explored at least ``_EVIDENCE_MIN_VISITS`` times.
     """
 
     # ``max`` iterates in the caller's order, so ties break toward earlier
@@ -412,7 +416,11 @@ def choose_root_action(
     kept = root.children.get(suggested)
     if kept is None or kept.visits == 0:
         return robust
-    explored = [key for key in legal if (c := root.children.get(key)) and c.visits >= 2]
+    if kept.visits < _EVIDENCE_MIN_VISITS:
+        return suggested
+    explored = [
+        key for key in legal if (c := root.children.get(key)) and c.visits >= _EVIDENCE_MIN_VISITS
+    ]
     challenger = max(explored, key=lambda key: root.children[key].q, default=suggested)
     if challenger == suggested:
         return suggested

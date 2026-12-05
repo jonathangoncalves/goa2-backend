@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v79 · 05/12** — Varredura dos 32 heróis: o que marca e o resultado das 2.000 partidas só de regra de bolso (→ Como evitamos falhas silenciosas).
 - **v78 · 05/12** — Pesado imune não atrai mais, nem a uma morte de abrir: três bots parados no pesado sem matar o protetor (→ A regra de bolso hoje, Decisões do Jonathan).
 - **v77 · 05/12** — Geração parada até corrigir os heróis novos; NebKher ri sem ser perguntado; lista das perguntas de sim/não que sobram (→ A regra de bolso hoje, Geração de partidas, Decisões do Jonathan).
 - **v76 · 05/12** — Sim/não prefere "sim" (NebKher sem rir); o round 2 da partida de teste foi jogado antes das correções da v75 (→ A regra de bolso hoje).
@@ -240,12 +241,22 @@ A rede passou dias cega sem ninguém notar, porque nada conferia o que ela receb
 | Gabarito | testar primeiro com um gabarito de resposta conhecida: imitar a regra de bolso (degrau 1) | combinado em 04/12 |
 | Treino | todo resultado comparado, por tipo de decisão, com regras bobas ("sempre a 1ª opção", regra de bolso). Rede que não as bate é alarme. | combinado em 04/12 |
 | Arena | juiz final: confronto contra o bot de referência | em uso |
+| Heróis (jogo sem sentido) | varredura com os 32 heróis sorteados, só regra de bolso ou com a busca do servidor, procurando os sintomas que você achou jogando (abaixo) | desde 05/12 |
 
 A comparação com regras bobas teria pegado a cegueira já nos primeiros treinos de jogadas, em 02/12.
 
 **Mais duas suposições escondidas, 04/12 à tarde:**
 - O treino lia as "tarefas extras" por posição de coluna (o "aliado ou inimigo" do herói era a 3ª coluna). A tabela v3 tirou uma coluna dos heróis e o primeiro treino do degrau 1 parou com erro. Agora as colunas são buscadas pelo nome (`7cc07fe`), e um teste novo grava uma partida curta do degrau 1 e passa por esse cálculo antes de qualquer treino (`tests/automata/test_heuristic_generation.py`).
 - A página de acompanhamento só reconhecia gerações chamadas "g" + número e contava como do Mac toda partida com semente acima de 100.000. Com a h1, ela mostrava a g7 parada e "Mac sem partidas", enquanto o Mac gerava ~620 por hora. Agora reconhece "g" e "h", e o Mac é semente a partir de 500.000 (Mac 800.000+, PC 100.000+ na h1). Lição: depois de mudar o fluxo, conferir também o que a página mostra, e não só os registros.
+
+**Varredura dos heróis (05/12).** Jogando, você achou erros que nenhum teste pegava, porque o jogo não trava: são jogadas legais sem sentido. A varredura (`runs/scripts/sweep_heroes.py`, relatório em `sweep_report.py`, partida a partida em `sweep_drill.py`) joga partidas com heróis sorteados entre os 32 e marca:
+- partida parada, pelo seu critério: ninguém morreu, ou no máximo 1 lacaio levado de cada lado;
+- erro do motor ou partida travada;
+- herói 3 turnos no mesmo lugar fora da zona de batalha; "ficar" quando podia agir; habilidade seguida de "pular"; dois ou mais heróis colados num pesado imune; "não" em sim/não;
+- com a busca (`SWEEP_SEARCH=<segundos>`): cada vez que a busca contraria a regra de bolso, e cada vez que a busca falha e cai na regra de bolso;
+- vitórias por herói (um herói muito acima ou abaixo costuma ser erro da regra de bolso com ele).
+
+Primeira rodada, 2.000 partidas só de regra de bolso (Mac): nenhuma travou nem deu erro; só 1 parada pelo seu critério; nenhum "ficar podendo agir", "não" ou habilidade seguida de "pular" (os casos da sua partida vieram da busca). O sinal "preso fora da luta" é frequente, mas nem sempre erro: fora da zona de batalha o herói pode estar bloqueando a viagem rápida do inimigo (só se viaja entre zonas sem inimigos), como a Silverarrow na praia do adversário. Caso que parece erro: a Tali renascendo na base e passando 3 turnos lá usando habilidades (a regra "habilidade ganha de andar quando há herói inimigo a até 6 casas"). Vitórias com a regra de bolso: Razzle 26%, Misa 30%, Tigerclaw 33%, Trinkets 36% contra Rowenna 76%, Mrak 75%, Garrus 68%, Whisper 68%.
 
 **Regra do Jonathan (04/12):** toda mudança no fluxo de geração é medida antes e depois, para não piorar sem decidir.
 

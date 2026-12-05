@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v74 · 05/12** — Partidas da h1 (tabela v3) apagadas, com o seu ok (→ Treinos e resultados, Geração de partidas).
 - **v73 · 05/12** — Degrau 1 aprovado (h2-b: 84% de imitação, carta 72%, defesa 96%); partidas da tabela cega apagadas; a busca só contraria a regra de bolso com 8+ simulações em cada opção (Mrak parado na base) (→ Treinos e resultados, A busca).
 - **v72 · 05/12** — Decidido: os outros 14 heróis entram ainda no degrau 1 (→ Decisões do Jonathan).
 - **v71 · 05/12** — Tabela v4 resolve a defesa (54% → 96%, no teto); escolha de carta caiu para 53% nesta rodada, provavelmente treino curto; degrau 1 aguarda a h2-b (→ Treinos e resultados).
@@ -282,7 +283,7 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 | g5p | 02/12 02h34 até 03/12 | 629 no treino de 02/12 à noite (total final não anotado) | 8 simulações + gabarito de 4 simulações por opção, pareado, β 5, em 25% das decisões; professor `all-g3-aux` | ~38 por hora nas duas; PC 13 núcleos (seeds 5000+), Mac 10 (seeds 500000+) |
 | g6 | 03/12 16h30 (Mac) e 17h47 (PC) até 04/12 11h25 | 293 (PC 145, Mac 148) | primeira com o bot que lê as cartas e o motor mais rápido; gabarito de 16 simulações por opção, pareado, β 10, em 25% das decisões; professor `all-g3-aux`; código `76455d5` | ~14 por hora nas duas; Mac 10 processos (seeds 600000+), PC 15 (seeds 6000+) |
 | h2 (degrau 1, tabela v4) | 04/12, desde 19h35 | em andamento | igual à h1, com a tabela v4; código `4118a3b` | Mac 10 processos (seeds 820000+, até 20.000 partidas, ~48 GB lá); PC 15 com os 16 núcleos (trava do dia desligada no fim de semana, seeds 120000+); `runs/gen1/h2/train` |
-| h1 (degrau 1) | 04/12, 12h35 até 19h30 | 7.204 | regra de bolso contra regra de bolso (com as dicas do bot ao vivo), tabela v3, código `77b2069`; grava a escolha da regra de bolso em cada decisão com 2+ opções, quem ganha em cada fronteira e a lista de lances | Mac 10 processos (seeds 800000+, ~450 por hora); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 100000+); `runs/gen1/h1/train` |
+| h1 (degrau 1) | 04/12, 12h35 até 19h30 | 7.204 (apagadas em 05/12) | regra de bolso contra regra de bolso (com as dicas do bot ao vivo), tabela v3, código `77b2069`; grava a escolha da regra de bolso em cada decisão com 2+ opções, quem ganha em cada fronteira e a lista de lances | Mac 10 processos (seeds 800000+, ~450 por hora); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 100000+); `runs/gen1/h1/train` |
 | g7 | 04/12 11h27 até 12h00 | 15 | o bot da g6, sem gabarito; código `442c2ff` (com as otimizações de 04/12) | Mac 10 processos (seeds 700000+); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 70000+) |
 
 - **g5p:** `--teacher-fraction 0.25 --teacher-sims 4 --teacher-beta 5 --teacher-paired`. No teste com 10% das decisões com gabarito, uma partida 3v3 levou 20 min (normal: 4–6) e deu 64 linhas de gabarito; a jogada favorita levou em média 57% do peso, contra 33% de uma divisão igual (no gabarito antigo, de visitas, 32% contra 31%). Na produção, ~130 linhas por partida, ~5 mil por hora, ~25 mil numa noite. Logs: `runs/gen1/g5p-linux.log` e, no Mac, `~/goa2-selfplay/mac-g5p.log`. Parada em 03/12, aqui e no Mac: não adiantava gerar partidas com um bot que não lia as cartas (→ Bot ao vivo).
@@ -437,7 +438,7 @@ A defesa foi ao teto: era mesmo falta do valor do ataque. A escolha de carta cai
 | Carta ou passar (defesa) | 96,2% | **96,2%** | 96,2% |
 | Total | 76,8% | **84,2%** | ~79% |
 
-A escolha de carta voltou a 72% (a mesma da h1-b): a queda da h2-a era treino curto. Com isso a rede imita a regra de bolso perto do teto em todos os tipos grandes, e o degrau 1 está aprovado. As partidas da tabela cega (g0 a g7 no PC, mac-g6 e mac-g7 no Mac, ~34 GB) foram apagadas, como combinado; os modelos ficaram.
+A escolha de carta voltou a 72% (a mesma da h1-b): a queda da h2-a era treino curto. Com isso a rede imita a regra de bolso perto do teto em todos os tipos grandes, e o degrau 1 está aprovado. As partidas da tabela cega (g0 a g7 no PC, mac-g6 e mac-g7 no Mac, ~34 GB) foram apagadas, como combinado; depois, com o seu ok, também as da h1 (tabela v3, ~25 GB), que o treino recusa pelo carimbo da tabela e não valia regravar. Os modelos ficaram.
 
 **Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 

@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v75 · 05/12** — Correções da partida com heróis novos: Razzle sai da base, habilidade que não muda nada vale zero, e a busca volta a ouvir a regra de bolso depois de descartar a favorita (→ A busca, A regra de bolso hoje).
 - **v74 · 05/12** — Partidas da h1 (tabela v3) apagadas, com o seu ok (→ Treinos e resultados, Geração de partidas).
 - **v73 · 05/12** — Degrau 1 aprovado (h2-b: 84% de imitação, carta 72%, defesa 96%); partidas da tabela cega apagadas; a busca só contraria a regra de bolso com 8+ simulações em cada opção (Mrak parado na base) (→ Treinos e resultados, A busca).
 - **v72 · 05/12** — Decidido: os outros 14 heróis entram ainda no degrau 1 (→ Decisões do Jonathan).
@@ -655,12 +656,16 @@ Desde 28/11, a busca só troca a escolha da regra de bolso quando há evidência
 
 Desde 05/12 (`51a12d9`), a trava também exige **8 simulações ou mais em cada uma das duas opções** comparadas; antes bastavam 2. Com o PC ocupado pela geração, a busca do servidor fez ~2 simulações por opção, a variação medida saiu quase zero, e um "ficar parado" com sorte passou a trava: o Mrak ficou na base na rodada 1 da partida `b2b29f57f0ea`. Com 30 segundos (56 simulações), a mesma posição mantém a viagem rápida, embora as simulações ainda deem nota um pouco maior a ficar (0,62 contra 0,53, dentro da margem).
 
+Também desde 05/12 (`d59f8d8`): quando a busca descarta a favorita da regra de bolso, ela não pega simplesmente a opção de nota mais alta. Elimina só as opções claramente piores que a melhor e, entre as que sobram, vale a preferência da regra de bolso. Motivo: na partida `8ea6a1597695` o Trinkets descartou atacar e ficou parado (nota 0,57) em vez de andar (0,50), uma diferença dentro da margem.
+
 ### A regra de bolso hoje
 
 - Prioridade da ação da carta: Ataque 5 · Habilidade 4 · Viagem rápida 3,5 · Movimento 3 · Defesa 2 · Limpar 1 · Ficar 0. Toda habilidade vale 6 na nota da carta; decidido não mexer (03/12): estilo de jogo fica para a busca e a rede aprenderem.
 - Só regras de erro, nada de estilo (28/11): ficaram "ataque sem alvo não vale" e "defender com a menor carta que segura"; saíram "dourada pela iniciativa" e "andar acima de qualquer habilidade".
 - Herói e lacaio valem o mesmo como alvo, com desempate por sorteio (30/11, `60ad569`); antes eram 10 e 5. Aliado como alvo vale −5.
 - A posição conta a distância até a zona de batalha (29/11). Avança para o trono e defende quando ia morrer.
+- Herói de várias peças (Razzle): andar e viagem rápida valem o que a melhor peça ganha com eles (05/12, `d59f8d8`). Antes essa conta era pulada e valia a nota fixa, em que qualquer habilidade (4) ganhava da viagem rápida (3,5): a Razzle trocava de lugar com um aliado dentro da base em vez de sair.
+- Habilidade que não muda nada vale o mesmo que ficar parado (05/12): se o texto da habilidade é só de efeitos automáticos, ela é testada numa cópia do jogo, passo a passo; se nenhum passo muda o jogo, não conta como habilidade (Crowd Control da Razzle com uma peça só). Habilidade que muda algo inútil (trocar com aliado na base) não é pega: isso já seria julgar estilo. Custo: ~5% do tempo da regra de bolso.
 - Viagem rápida: qualquer destino vale mais que pular. Renasce sempre que pode (29/11).
 - "Escolha um": não prefere nenhuma opção (01/12, `2e5a2da`).
 - Confere a mira de cada carta (cerca de 40 efeitos em 18 heróis, 11 deles no grupo de treino) e dá à Reload! a nota do ataque que ela repete (02/12, `5baaca5`).

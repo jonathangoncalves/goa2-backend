@@ -987,32 +987,3 @@ def test_a_choose_one_mode_is_scored_by_what_it_does() -> None:
         HeuristicAgent(seed=s, live_hints=True).choose_input(state, request) for s in range(40)
     }
     assert picks == {1, 2}
-
-
-def test_away_from_its_own_beach_under_attack_a_hero_goes_back() -> None:
-    """05/12: NebKher kept using skills in Mid while the blue beach fell. In
-    the base itself the 6-hex rule stands."""
-    state = GameSetup.create_game(DEFAULT_MAP, ["Tali"], ["Min"], game_type="LONG", seed=1)
-    tali = state.get_hero(HeroID("hero_tali"))
-    assert tali is not None
-    red = tali.team == TeamColor.RED
-    beach, base = ("RedBeach", "RedBase") if red else ("BlueBeach", "BlueBase")
-    mid = sorted(state.board.zones["Mid"].hexes, key=lambda h: (h.q, h.r))
-    free = [h for h in mid if not state.board.get_tile(h).is_obstacle]
-    state.place_entity("hero_tali", free[0])
-    state.place_entity("hero_min", free[1])  # an enemy hero within 6 hexes
-    agent = HeuristicAgent(seed=0, live_hints=True)
-    here = state.get_positions("hero_tali")
-
-    state.battle_zones = {lane: "Mid" for lane in state.battle_zones}
-    assert agent._engaged(state, tali, here)  # fight here: the 6-hex rule
-
-    state.battle_zones = {lane: beach for lane in state.battle_zones}
-    assert not agent._engaged(state, tali, here)  # own beach under attack: go back
-
-    in_base = next(
-        h for h in state.board.zones[base].hexes if not state.board.get_tile(h).is_obstacle
-    )
-    assert agent._enemy_hero_in_reach(state, tali, [in_base]) == agent._engaged(
-        state, tali, [in_base]
-    )  # from the base, the 6-hex rule decides

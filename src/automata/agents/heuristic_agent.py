@@ -332,7 +332,7 @@ class HeuristicAgent:
         is not beside it: Tali, respawned, spent three turns placing ice at
         home with the fight in Mid (05/12). The fight never reaches the base;
         the beach next to it may, and then the base is in the fight's reach."""
-        if _idle_in_base(state, hero, positions) or _beach_needs_defending(state, hero, positions):
+        if _idle_in_base(state, hero, positions):
             return False
         return self._enemy_hero_in_reach(state, hero, positions)
 
@@ -1125,19 +1125,6 @@ class HeuristicAgent:
         if memo is not None and memo[0] is request and memo[1] is state and memo[2] == team:
             return cast(list[Any], memo[3])
         enemies = self._enemy_positions(state, team)
-        hero = state.get_hero(HeroID(str(state.current_actor_id or request.player_id)))
-        if hero is not None and _beach_needs_defending(
-            state, hero, state.get_positions(str(hero.id))
-        ):
-            # Head for the enemies on the beach, not the nearest one where it
-            # stands (NebKher walked toward red heroes in Mid, 05/12).
-            beach = {
-                h
-                for fight in state.battle_zones.values()
-                if (zone := state.board.zones.get(fight)) is not None
-                for h in zone.hexes
-            }
-            enemies = [p for p in enemies if p in beach] or enemies
         self._enemies_memo = (request, state, team, enemies)
         return enemies
 
@@ -1658,38 +1645,17 @@ _PLAY_OUT_STEPS = 30
 _TRIAL_ZONE_SCALE = 20.0
 
 
-def _own_base(state: GameState, hero: Hero) -> tuple[str, Any] | None:
-    """The zone where the hero's team respawns."""
+def _idle_in_base(state: GameState, hero: Hero, positions: list[Any]) -> bool:
+    """In its own base (the zone where its team respawns) with no fight in a
+    zone beside it."""
     from goa2.domain.models.spawn import SpawnType
 
     for zone_id, zone in state.board.zones.items():
         if any(sp.type == SpawnType.HERO and sp.team == hero.team for sp in zone.spawn_points):
-            return zone_id, zone
-    return None
-
-
-def _idle_in_base(state: GameState, hero: Hero, positions: list[Any]) -> bool:
-    """In its own base with no fight in a zone beside it."""
-    base = _own_base(state, hero)
-    if base is None or not any(p in base[1].hexes for p in positions):
-        return False
-    return not set(state.battle_zones.values()) & {base[0], *base[1].neighbors}
-
-
-def _beach_needs_defending(state: GameState, hero: Hero, positions: list[Any]) -> bool:
-    """The fight is on the hero's own beach (beside its base) and the hero is
-    neither there nor in its base: going back beats a skill. NebKher, hunting
-    in Mid with skills while red cleared the blue beach, was worth more dead
-    (respawning beside it) than alive (05/12). In the base itself the 6-hex
-    rule stands (Jonathan: there a skill may make sense)."""
-    base = _own_base(state, hero)
-    if base is None or any(p in base[1].hexes for p in positions):
-        return False
-    for fight in state.battle_zones.values():
-        if fight in base[1].neighbors:
-            zone = state.board.zones.get(fight)
-            if zone is not None and not any(p in zone.hexes for p in positions):
-                return True
+            if not any(p in zone.hexes for p in positions):
+                return False
+            fights = set(state.battle_zones.values())
+            return not fights & {zone_id, *zone.neighbors}
     return False
 
 

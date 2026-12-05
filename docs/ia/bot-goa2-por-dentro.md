@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v96 · 05/12** — Força dos 32 heróis na varredura equilibrada e investigação dos 9 extremos: nenhum bug de motor; upgrade e leitura da defesa são os erros que mais pesam.
 - **v95 · 05/12** — Varredura equilibrada dos 32 heróis rodando (6.400 partidas de regra de bolso, 320 com a busca), parciais na página de acompanhamento, seção Heróis.
 - **v94 · 05/12** — Wuk (árvores) e Trinkets (torreta) entram na regra das peças (→ A regra de bolso hoje).
 - **v93 · 05/12** — Mortimer testado nas 6 partidas da varredura: zumbis na luta desde o round 1 e 4 vitórias em 6 (antes 2) (→ A regra de bolso hoje).
@@ -277,6 +278,18 @@ A comparação com regras bobas teria pegado a cegueira já nos primeiros treino
 - vitórias por herói (um herói muito acima ou abaixo costuma ser erro da regra de bolso com ele).
 
 Primeira rodada, 2.000 partidas só de regra de bolso (Mac): nenhuma travou nem deu erro; só 1 parada pelo seu critério; nenhum "ficar podendo agir", "não" ou habilidade seguida de "pular" (os casos da sua partida vieram da busca). O sinal "preso fora da luta" é frequente, mas nem sempre erro: fora da zona de batalha o herói pode estar bloqueando a viagem rápida do inimigo (só se viaja entre zonas sem inimigos), como a Silverarrow na praia do adversário. Caso que era erro: a Tali renascendo na base e passando 3 turnos lá usando habilidades (a regra "habilidade ganha de andar quando há herói inimigo a até 6 casas"); corrigido (→ A regra de bolso hoje). Vitórias com a regra de bolso: Razzle 26%, Misa 30%, Tigerclaw 33%, Trinkets 36% contra Rowenna 76%, Mrak 75%, Garrus 68%, Whisper 68%.
+
+**Força dos heróis, varredura equilibrada (05/12).** 6.400 partidas 3v3 só de regra de bolso, cada herói jogando exatamente 1.200 vezes e cada par de heróis se enfrentando 111 a 119 vezes (`runs/scripts/sweep_schedule.py` monta a escala; `sweep_strength.py` faz a conta; a seção Heróis da página de acompanhamento mostra a parcial). A "força ajustada" é quanto o herói soma à chance de vitória de um time médio, descontando parceiros e adversários (regressão logística; margem de ±3,5). Topo: Rowenna +28, Ursafar +24, Arien +22, Whisper +21. Fundo: Misa −27, Razzle −26, Tigerclaw −24, Silverarrow −18, NebKher −14. Vermelho venceu 51,4%; só 2 partidas paradas.
+
+O que pesa, nos 32 heróis: a defesa do baralho (média +0,55, maior defesa +0,60) e o ataque médio (+0,40); movimento e iniciativa quase nada. Faz sentido com a regra de bolso sempre indo para a briga. Mas forte contra fraco não rende além da soma das forças: os 4 do topo vencem 59/78/92% contra times com 0/1/2+ dos 5 fracos, e a soma prevê 59/78/92%.
+
+Investigação dos 9 extremos, refazendo 80 a 200 partidas de cada um (scripts e dados em scratchpad, fora do git):
+- **Nenhum bug de motor** nos 9. Os 4 do topo são fortes de verdade: matam 2,2 a 2,9 heróis por partida (os outros, ~1,3). Rowenna: Feat of Bravery e Paragon of Valor batem 8–9. Ursafar: defesa alta e Angry Roar copiando o ataque. Whisper: Swift Justice cedo força o descarte, Blood Fury mata. Arien: Violent Torrent a 9 com repetição.
+- **Upgrade (vale para todos):** a regra pega a cor com ataque e sempre a primeira carta do par (`_choose_upgrade`); metade das cartas II/III nunca entra em jogo nem nos dados de treino. Ajuda os fortes (as recusadas viram itens: +2 de ataque no Arien, 61%→53% sem eles; +3 de defesa no Ursafar) e afunda a Misa (fica com ataque 3; com o maior ataque do par ela vai de 28,5% a 49,5% em 200 partidas; sorteando no par, 40%).
+- **Defesa lida pelo número impresso:** cartas que bloqueiam pelo texto (azuis do Tigerclaw: Dodge, Sidestep, Evade, Parry, Riposte; também Wasp, Bain, Snorri, Min) valem 0, e a Crowd Control da Razzle vale o impresso sem os +2 por peça próxima. A regra passa e o herói morre: 25% das mortes do Tigerclaw, 33% das da Razzle.
+- **Outros erros claros:** a peça da Razzle que age é sorteada (metade dos ataques com várias peças sai sem alvo); Combat Reflexes do Tigerclaw esquece o passo antes do ataque na hora de agir; habilidade que não faz nada valendo como habilidade (Blend Into Shadows sem terreno, habilidades de raiva do Ursafar sem raiva); Phantasmal Warrior/Champion do NebKher move uma ilusão que não chega em ninguém (23% dos turnos de ataque); o inimigo sempre aceita o passo opcional da Throw the Gauntlet da Rowenna (dá 2 moedas a ela, ~7 por partida; não muda a vitória, mas infla o nível nos dados).
+- **Testes só no herói corrigido:** Tigerclaw com 3 correções 31%→52% (120 partidas); Razzle com defesa e peça 29,5%→36,5% (200 partidas).
+- **Estilo, para decidir:** a Misa se coloca ao lado de 2+ inimigos que ainda agem (−5 por herói inimigo a até 2 casas: 28,5%→37%); a Silverarrow anda até colar sem defesa na mão; peças da Razzle nascem coladas no inimigo; a jogada da praia da Silverarrow não resolve sozinha (chega à praia, mas morre igual).
 
 **Regra do Jonathan (04/12):** toda mudança no fluxo de geração é medida antes e depois, para não piorar sem decidir.
 

@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v77 · 05/12** — Geração parada até corrigir os heróis novos; NebKher ri sem ser perguntado; lista das perguntas de sim/não que sobram (→ A regra de bolso hoje, Geração de partidas, Decisões do Jonathan).
 - **v76 · 05/12** — Sim/não prefere "sim" (NebKher sem rir); o round 2 da partida de teste foi jogado antes das correções da v75 (→ A regra de bolso hoje).
 - **v75 · 05/12** — Correções da partida com heróis novos: Razzle sai da base, habilidade que não muda nada vale zero, e a busca volta a ouvir a regra de bolso depois de descartar a favorita (→ A busca, A regra de bolso hoje).
 - **v74 · 05/12** — Partidas da h1 (tabela v3) apagadas, com o seu ok (→ Treinos e resultados, Geração de partidas).
@@ -284,7 +285,7 @@ Ficou 8, não 1: com uma simulação só, o sorteio da primeira rodada não tem 
 | g4 | 01/12, desde 9h24 | 3.547 | 18 heróis; 8 simulações | PC e Mac |
 | g5p | 02/12 02h34 até 03/12 | 629 no treino de 02/12 à noite (total final não anotado) | 8 simulações + gabarito de 4 simulações por opção, pareado, β 5, em 25% das decisões; professor `all-g3-aux` | ~38 por hora nas duas; PC 13 núcleos (seeds 5000+), Mac 10 (seeds 500000+) |
 | g6 | 03/12 16h30 (Mac) e 17h47 (PC) até 04/12 11h25 | 293 (PC 145, Mac 148) | primeira com o bot que lê as cartas e o motor mais rápido; gabarito de 16 simulações por opção, pareado, β 10, em 25% das decisões; professor `all-g3-aux`; código `76455d5` | ~14 por hora nas duas; Mac 10 processos (seeds 600000+), PC 15 (seeds 6000+) |
-| h2 (degrau 1, tabela v4) | 04/12, desde 19h35 | em andamento | igual à h1, com a tabela v4; código `4118a3b` | Mac 10 processos (seeds 820000+, até 20.000 partidas, ~48 GB lá); PC 15 com os 16 núcleos (trava do dia desligada no fim de semana, seeds 120000+); `runs/gen1/h2/train` |
+| h2 (degrau 1, tabela v4) | 04/12 19h35 até 05/12 ~10h | 17.973 (parada para corrigir os heróis novos) | igual à h1, com a tabela v4; código `4118a3b` | Mac 10 processos (seeds 820000+, até 20.000 partidas, ~48 GB lá); PC 15 com os 16 núcleos (trava do dia desligada no fim de semana, seeds 120000+); `runs/gen1/h2/train` |
 | h1 (degrau 1) | 04/12, 12h35 até 19h30 | 7.204 (apagadas em 05/12) | regra de bolso contra regra de bolso (com as dicas do bot ao vivo), tabela v3, código `77b2069`; grava a escolha da regra de bolso em cada decisão com 2+ opções, quem ganha em cada fronteira e a lista de lances | Mac 10 processos (seeds 800000+, ~450 por hora); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 100000+); `runs/gen1/h1/train` |
 | g7 | 04/12 11h27 até 12h00 | 15 | o bot da g6, sem gabarito; código `442c2ff` (com as otimizações de 04/12) | Mac 10 processos (seeds 700000+); PC 15, presos a 13 núcleos das 8h30 às 19h30 (seeds 70000+) |
 
@@ -666,7 +667,8 @@ Também desde 05/12 (`d59f8d8`): quando a busca descarta a favorita da regra de 
 - Herói e lacaio valem o mesmo como alvo, com desempate por sorteio (30/11, `60ad569`); antes eram 10 e 5. Aliado como alvo vale −5.
 - A posição conta a distância até a zona de batalha (29/11). Avança para o trono e defende quando ia morrer.
 - Herói de várias peças (Razzle): andar e viagem rápida valem o que a melhor peça ganha com eles (05/12, `d59f8d8`). Antes essa conta era pulada e valia a nota fixa, em que qualquer habilidade (4) ganhava da viagem rápida (3,5): a Razzle trocava de lugar com um aliado dentro da base em vez de sair.
-- Pergunta de sim/não (usar a passiva da carta, a risada do NebKher): "sim" vale 1 e "não" vale 0 (05/12). A regra de bolso já respondia "sim" pela ordem da lista, mas a busca desempatava no ruído e o NebKher jogou a Diabolical Laughter sem rir, duas vezes.
+- Pergunta de sim/não: "sim" vale 1 e "não" vale 0 (05/12). A regra de bolso já respondia "sim" pela ordem da lista, mas a busca desempatava no ruído e o NebKher jogou a Diabolical Laughter sem rir, duas vezes. A risada agora nem é perguntada (abaixo); as perguntas de sim/não que sobram são todas de cartas finais (nível 8): Arien, Cutter, Garrus, Gydion, Min, Silverarrow, Swift, Tigerclaw, Wasp, Widget e Wuk. Em todas, "não" só deixa de fazer o bônus da carta.
+- Risada do NebKher automática no motor (05/12, `goa2/engine/steps/effects.py`, `LaughStep`): quem joga a Diabolical Laughter sempre ri. A carta diz "you may", mas recusar desperdiça a carta e rir não custa nada. Vale só neste ramo (servidor de teste e geração); o jogo principal ainda pergunta.
 - Habilidade que não muda nada vale o mesmo que ficar parado (05/12): se o texto da habilidade é só de efeitos automáticos, ela é testada numa cópia do jogo, passo a passo; se nenhum passo muda o jogo, não conta como habilidade (Crowd Control da Razzle com uma peça só). Habilidade que muda algo inútil (trocar com aliado na base) não é pega: isso já seria julgar estilo. Custo: ~5% do tempo da regra de bolso.
 - Viagem rápida: qualquer destino vale mais que pular. Renasce sempre que pode (29/11).
 - "Escolha um": não prefere nenhuma opção (01/12, `2e5a2da`).
@@ -825,6 +827,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 04/12 | Relações entre unidades (caminho, linha de visão, ameaça): decidir depois do resultado do primeiro treino do degrau 1 ("antes do treino está cedo para dizer"), porque custam velocidade. |
 | 04/12 | Trava de núcleos desligada no fim de semana (sexta 19h20): 100% para a geração até você avisar que voltou a trabalhar. |
 | 05/12 | Os outros 14 heróis entram ainda no degrau 1, quando eu achar que vale (depois de o degrau 1 passar com os 18): antes, partidas de bot só com os heróis novos para achar travamentos; depois, conferência da imitação herói por herói. Você pode jogar algumas partidas só com heróis novos para testar. |
+| 05/12 | Geração parada (PC e Mac) até corrigir os heróis novos. NebKher ri sem ser perguntado. |
 
 ## Para quando tivermos um modelo sólido
 

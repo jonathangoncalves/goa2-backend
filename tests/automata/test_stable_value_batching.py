@@ -37,7 +37,7 @@ from goa2.engine.phases import resolve_next_action
 from goa2.engine.setup import GameSetup
 
 MAP = str(Path("src/goa2/data/maps/forgotten_island.json"))
-DECISION_DIGEST = "10a4ed0a0131e5157b029fc1f21c8859fe90a6bca804ad5efd9a07f363bc5f35"
+DECISION_DIGEST = "d17a97278614c01c93a76ad15248ed118fb116f3f6bf43736ef344ebe5047fee"
 
 
 def _planning_state(*, two_per_team: bool = False):
@@ -95,12 +95,12 @@ def test_value_schema_is_distinct_pinned_and_leaves_released_decision_schema_unc
     value = StableValueTensorSchema.current()
 
     assert decision.digest == DECISION_DIGEST
-    assert value.schema_id == "goa2-stable-value-tensor-v2"
-    assert value.schema_version == 2
+    assert value.schema_id == "goa2-stable-value-tensor-v3"
+    assert value.schema_version == 3
     assert value.observation_schema_version == 1
     assert value.graph_observation_schema_version == 2
     assert value.digest == STABLE_VALUE_TENSOR_SCHEMA_DIGEST
-    assert value.digest == "b8b0da8296e05b1b71d2e54c6597c74ad7279a117a64016ab99eb12ac435ee6c"
+    assert value.digest == "20486ea93465cc43d35d3fe5c4e3be565cea1752b101ef2fae10fe10b2b14cbf"
     assert value.digest != decision.digest
     assert value.tokens == decision.tokens
     assert value.relationships == decision.relationships
@@ -495,3 +495,35 @@ def test_hidden_opponent_card_changes_do_not_change_value_tensors() -> None:
 
     _assert_graph_equal(baseline.graph, replaced.graph)
     assert torch.equal(baseline.value_context.categorical, replaced.value_context.categorical)
+
+
+def test_snorri_runes_reach_the_network_by_slot_and_turn() -> None:
+    """05/12: v4 only counted Snorri's runes; v5 sends which rune sits below
+    each turn slot and which one is active now (Arien has none: MISSING)."""
+    import numpy as np
+
+    from automata.scripts.train_gen1_npz import _schema_index as ix
+    from automata.training.native_npz import batch_arrays
+    from goa2.domain.models import RuneType
+
+    state = GameSetup.create_game(MAP, ["Snorri"], ["Arien"], game_type="QUICK", seed=73)
+    snorri = state.get_hero(HeroID("hero_snorri"))
+    assert snorri is not None and snorri.team is not None
+    order = [RuneType.AXE, RuneType.ANVIL, RuneType.HORN, RuneType.BIRD]
+    snorri.rune_slots = {slot: rune for slot, rune in enumerate(order, start=1)}
+    state.turn = 2
+    observation = _value_observation(state, viewer="hero_snorri", team=snorri.team)
+    arrays = batch_arrays(
+        collate_stable_values([observation], schema=StableValueTensorSchema.current())
+    )
+    heroes = arrays["t/HERO/categorical"][0][arrays["t/HERO/mask"][0]]
+    row = {int(r[ix("HERO", "name")]): r for r in heroes}
+    mine, other = row[ix("HERO", "name", "Snorri")], row[ix("HERO", "name", "Arien")]
+    for slot, rune in enumerate(order, start=1):
+        assert mine[ix("HERO", f"rune_turn_{slot}")] == ix("HERO", f"rune_turn_{slot}", rune.name)
+        assert other[ix("HERO", f"rune_turn_{slot}")] == 2  # MISSING
+    assert mine[ix("HERO", "active_rune")] == ix("HERO", "active_rune", "ANVIL")
+    assert other[ix("HERO", "active_rune")] == 2
+    assert np.isin(
+        heroes[:, ix("HERO", "active_rune")], [2, ix("HERO", "active_rune", "ANVIL")]
+    ).all()

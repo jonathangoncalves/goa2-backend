@@ -84,6 +84,12 @@ def _items(value: object) -> Iterable[tuple[str, Any]]:
     return sorted(_mapping(value).items(), key=lambda item: str(item[0]))
 
 
+def _rune(slots: Mapping[str, Any], turn: object) -> str | None:
+    """The rune below turn slot ``turn`` (upper-cased), None when there is none."""
+    rune = slots.get(str(turn))
+    return str(rune).upper() if rune else None
+
+
 def _relation(team: object, snapshot: PublicSnapshot, entity_id: str | None = None) -> str:
     perspective = snapshot.viewer.perspective_team
     if (
@@ -285,6 +291,7 @@ class _GraphBuilder:
             for raw_hero in heroes:
                 hero = _mapping(raw_hero)
                 hero_id = str(hero.get("id"))
+                runes = _mapping(hero.get("rune_slots"))
                 ref = self.token(
                     f"hero:{hero_id}",
                     "HERO",
@@ -299,7 +306,9 @@ class _GraphBuilder:
                         "gold": hero.get("gold"),
                         "items": hero.get("items", {}),
                         "wish_cast_count": hero.get("wish_cast_count", 0),
-                        "rune_slots": hero.get("rune_slots", {}),
+                        "rune_slots": runes,
+                        **{f"rune_turn_{n}": _rune(runes, n) for n in (1, 2, 3, 4)},
+                        "active_rune": _rune(runes, self.public.get("turn")),
                         "is_current_actor": hero_id == self.public.get("current_actor_id"),
                         "is_decision_owner": hero_id == self.context("resolution_owner_id"),
                         "is_acting_piece": hero_id == self.context("acting_piece_id"),

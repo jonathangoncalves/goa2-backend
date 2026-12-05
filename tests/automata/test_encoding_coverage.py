@@ -42,6 +42,8 @@ CONSTANT_ALLOWED = {
     ("CARD", "secondary_attack"),
     ("HERO", "wish_cast_count"),
     ("HERO", "rune_slots"),
+    *(("HERO", f"rune_turn_{slot}") for slot in (1, 2, 3, 4)),  # Snorri only (v5)
+    ("HERO", "active_rune"),
     ("HERO", "is_acting_piece"),
     ("UNIT", "is_acting_piece"),
     ("TEAM", "physical_piece_count"),

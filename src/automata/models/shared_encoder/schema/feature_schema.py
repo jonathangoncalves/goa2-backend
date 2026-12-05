@@ -29,20 +29,24 @@ from goa2.domain.input import InputRequestType
 # v4 (04/12/2026): the numbers sent with a request (a defense's attack value
 # and defense needed) and with each option (an action's value, a card's
 # defense) reach the network; the heuristic decides with them.
-TensorSchemaID = Literal["goa2-tensor-features-v4"]
-TensorSchemaVersion = Literal[4]
-TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v4"
-TENSOR_SCHEMA_VERSION: TensorSchemaVersion = 4
+# v5 (05/12/2026), stable value v3: Snorri's runes, which one sits below each
+# turn slot and which one is active now; v4 only counted them, so neither the
+# network nor the search could learn how to lay them or play around them.
+TensorSchemaID = Literal["goa2-tensor-features-v5"]
+TensorSchemaVersion = Literal[5]
+TENSOR_SCHEMA_ID: TensorSchemaID = "goa2-tensor-features-v5"
+TENSOR_SCHEMA_VERSION: TensorSchemaVersion = 5
 
-StableValueTensorSchemaID = Literal["goa2-stable-value-tensor-v2"]
-StableValueTensorSchemaVersion = Literal[2]
-STABLE_VALUE_TENSOR_SCHEMA_ID: StableValueTensorSchemaID = "goa2-stable-value-tensor-v2"
-STABLE_VALUE_TENSOR_SCHEMA_VERSION: StableValueTensorSchemaVersion = 2
+StableValueTensorSchemaID = Literal["goa2-stable-value-tensor-v3"]
+StableValueTensorSchemaVersion = Literal[3]
+STABLE_VALUE_TENSOR_SCHEMA_ID: StableValueTensorSchemaID = "goa2-stable-value-tensor-v3"
+STABLE_VALUE_TENSOR_SCHEMA_VERSION: StableValueTensorSchemaVersion = 3
 STABLE_VALUE_TENSOR_SCHEMA_DIGEST = (
-    "b8b0da8296e05b1b71d2e54c6597c74ad7279a117a64016ab99eb12ac435ee6c"
+    "20486ea93465cc43d35d3fe5c4e3be565cea1752b101ef2fae10fe10b2b14cbf"
 )
 
 _RESERVED = ("PAD", "UNK", "MISSING")
+_RUNES = ("AXE", "BIRD", "ANVIL", "HORN")  # goa2 RuneType, upper-cased
 _MAX_HASHED_FEATURE_DIMENSION = 4096
 _MAX_HASHED_FEATURE_NGRAM = 16
 
@@ -392,6 +396,8 @@ def _token_schemas() -> tuple[RecordFeatureSchema, ...]:
             categorical=(
                 _c("name", *V3.HERO_NAMES_V3),
                 _c("relation", "SELF", "ALLY", "ENEMY", "PUBLIC"),
+                *(_c(f"rune_turn_{slot}", *_RUNES) for slot in (1, 2, 3, 4)),
+                _c("active_rune", *_RUNES),
             ),
             references=(_r("team_ref"),),
             ignored=(
@@ -1155,7 +1161,7 @@ class StableValueTensorSchema(_Frozen):
         # Unlike a configurable feature inventory, this release has one frozen
         # declaration set. Extensions require a distinct version/identity.
         if expected != STABLE_VALUE_TENSOR_SCHEMA_DIGEST:
-            raise ValueError("unsupported declarations for the released stable-value tensor v2")
+            raise ValueError("unsupported declarations for the released stable-value tensor v3")
         return self
 
     @classmethod

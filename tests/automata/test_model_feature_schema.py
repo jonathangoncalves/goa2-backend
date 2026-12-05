@@ -64,6 +64,11 @@ TOKEN_FIELDS = {
         "items",
         "wish_cast_count",
         "rune_slots",
+        "rune_turn_1",
+        "rune_turn_2",
+        "rune_turn_3",
+        "rune_turn_4",
+        "active_rune",
         "is_current_actor",
         "is_decision_owner",
         "is_acting_piece",
@@ -261,9 +266,9 @@ def _record_schema_fields(record_schema: Any) -> set[str]:
 
 
 def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(schema: Any) -> None:
-    assert schema.schema_version == feature_schema_contracts.TENSOR_SCHEMA_VERSION == 4
+    assert schema.schema_version == feature_schema_contracts.TENSOR_SCHEMA_VERSION == 5
     assert schema.schema_id == feature_schema_contracts.TENSOR_SCHEMA_ID
-    assert schema.schema_id == "goa2-tensor-features-v4"
+    assert schema.schema_id == "goa2-tensor-features-v5"
     assert len(schema.digest) == 64
     assert schema == feature_schema_contracts.TensorFeatureSchema.current()
 
@@ -280,7 +285,7 @@ def test_current_schema_is_frozen_versioned_and_canonically_artifact_pinnable(sc
 
 
 def test_v2_decision_context_vocabularies_are_literal_frozen_snapshots(schema: Any) -> None:
-    assert schema.digest == "10a4ed0a0131e5157b029fc1f21c8859fe90a6bca804ad5efd9a07f363bc5f35"
+    assert schema.digest == "d17a97278614c01c93a76ad15248ed118fb116f3f6bf43736ef344ebe5047fee"
     assert set(feature_schema_contracts.DECISION_CONTEXT_REQUEST_TYPES_V2) == {
         item.value for item in InputRequestType
     }

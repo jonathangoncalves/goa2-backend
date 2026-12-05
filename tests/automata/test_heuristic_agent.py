@@ -903,3 +903,20 @@ def test_spell_school_is_read_through_its_prepared_spells(minion_at, action) -> 
     for agent in (HeuristicAgent(seed=1), HeuristicAgent(seed=1, exact_cards=True)):
         primary = [a.name for _, is_primary, a in agent.card_actions(state, me, card) if is_primary]
         assert primary == ([action] if action else [])
+
+
+def test_a_yes_no_prompt_prefers_doing_the_optional_part() -> None:
+    from goa2.domain.input import InputOption, InputRequestType, create_input_request
+
+    request = create_input_request(
+        InputRequestType.CONFIRM_PASSIVE,
+        "hero_nebkher",
+        prompt="Laugh diabolically?",
+        options=[InputOption(id="NO", text="No"), InputOption(id="YES", text="Yes")],
+    )
+    agent = HeuristicAgent(seed=0)
+    state = SimpleNamespace()
+    assert agent.score_option(state, request, request.options[1]) > agent.score_option(
+        state, request, request.options[0]
+    )
+    assert agent.choose_input(state, request) == "YES"

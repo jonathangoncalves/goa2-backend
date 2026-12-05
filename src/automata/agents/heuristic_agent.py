@@ -827,6 +827,13 @@ class HeuristicAgent:
             # Back on the board beats waiting a turn off it.
             return 1.0 if option.id == "RESPAWN" else 0.0
 
+        if rt == "CONFIRM_PASSIVE":
+            # The optional part of the card the hero chose to play (a passive,
+            # NebKher's laugh): saying no wastes it. Unscored, the search broke
+            # the tie on noise and NebKher played Diabolical Laughter without
+            # laughing (game 8ea6a1597695, 05/12).
+            return 1.0 if option.id == "YES" else 0.0
+
         # Default: no preference between concrete options.
         return 0.0
 

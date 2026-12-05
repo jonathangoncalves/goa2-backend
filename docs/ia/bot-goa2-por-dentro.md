@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v82 · 05/12** — Partidas com heróis novos (Emmitt): os erros de cada uma e a vitória de `fd88f5cd1711` (→ Partidas avaliadas com você).
 - **v81 · 05/12** — Modos de "escolha um" e feitiços testados numa cópia do jogo, com 1 em 4 sorteado (Trinkets sem matar o pesado, Gydion lançando o primeiro feitiço) (→ A regra de bolso hoje, Decisões do Jonathan).
 - **v80 · 05/12** — Na própria base, com a luta longe, sair ganha de habilidade (Tali presa na base) (→ A regra de bolso hoje, Decisões do Jonathan).
 - **v79 · 05/12** — Varredura dos 32 heróis: o que marca e o resultado das 2.000 partidas só de regra de bolso (→ Como evitamos falhas silenciosas).
@@ -799,6 +800,13 @@ Na 4ª sobraram erros pequenos. Fim dos ajustes à mão: daqui o bot aprende soz
 **10ª, de Ursafar (03/12, `e0c5bcd33d9f`)**, mesmos heróis da anterior, a primeira com os bots lendo as cartas. O vermelho ganhou na R6T1 por vidas: azul 8 → 0, vermelho 8 → 2. Sua impressão: "uma diferença absurda na qualidade das jogadas", com os bots ainda sem estratégia. O Min foi o melhor bot, com 4 abates (Ursafar 2×, Gydion 2×). Nenhuma ação fantasma.
 - O erro que se repetiu: 5 turnos parados com ação útil disponível. Três vezes "segurar" no lugar de habilidades de efeito sutil (Smoke Bomb do Min na R2T2, Prepare Spells do Gydion na R3T3, Claim Dominance do Wuk na R4T3) e duas vezes "andar" para a mesma casa (Tigerclaw na R4T2, com ataque disponível; Wuk na R4T4). Nos cinco, a regra de bolso preferia agir e a busca contrariou.
 - Investigado (`why_hold_par.py`): os três turnos de "segurar" refeitos 8 vezes cada com a busca do servidor. Nas 24 repetições o bot usou a carta, e a nota de usar e a de segurar empataram (diferença média +0,03 a favor de segurar, dentro do ruído). A causa era a trava de 2 desvios, não a busca: a busca não enxerga valor nessas habilidades em 2 rodadas, e a trava deixava passar por sorte 2% a 5% das comparações sem diferença real (mais com várias alternativas, como o Wuk com 3). Duas repetições chegaram a 1,8 e 1,95 desvios. Com ~100 decisões por bot, dá os 3 a 5 turnos parados por partida. A hipótese de a média das sub-escolhas (onde pôr o token) puxar a habilidade para baixo não se confirmou: a Smoke Bomb empatou com segurar. A trava não contamina o treino. Resultado: trava de 3 desvios.
+
+**Partidas com heróis novos, de Emmitt (05/12).** Você (Emmitt), Razzle e Takahide contra NebKher, Mrak e Trinkets.
+- `b2b29f57f0ea` (encerrada no turno 1) e `8ea6a1597695` (até o round 6) mostraram os erros corrigidos neste dia: Mrak parado por poucas simulações, Razzle trocando de lugar na base (herói de várias peças sem conta de posição), Crowd Control sem efeito, NebKher sem rir, Trinkets parado no lugar de andar, três azuis colados no pesado imune, Tali presa na base (varredura) e o Trinkets sem matar o pesado com a Rapid Redeployment (modos de "escolha um" com nota 0). Revisão lance a lance: `runs/scripts/game_review.py <id>`.
+- `fd88f5cd1711` (vitória sua no round 8, 1 vida a 0): você fez 6 das 10 mortes. Mrak matou a Razzle duas vezes (rounds 5 e 6, 2 vidas cada); a onda foi do meio para a praia azul no round 2, voltou no 6 e foi de novo no 7.
+  - Bom da busca: a Razzle não renasceu nos turnos 2 e 3 do round 6, com o vermelho a 1 vida (renascer dava ao azul a morte que fechava o jogo); e no round 7 defendeu com a Crowd Control, que a regra de bolso daria como insuficiente (ela não soma o +2 por peça por perto), e sobreviveu.
+  - Erro: o NebKher abriu o menu da Diabolical Laughter e não escolheu nada, 4 vezes (ri e pula).
+  - Erro: no round 3, o NebKher passou a defesa com a Time to Reconsider na mão (defesa 7, exatamente o necessário) e morreu. Refeita, a busca dá a guardar essa carta nota maior do que a sobreviver, mesmo sem a rede antiga: o problema está nas simulações ou na nota do fim delas, não na rede. Em investigação.
 
 ## Decisões do Jonathan
 

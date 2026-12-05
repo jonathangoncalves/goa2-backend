@@ -27,7 +27,7 @@ from goa2.domain.hex import Hex
 from goa2.domain.input import InputRequest, selection_value
 from goa2.domain.models import ActionType, CardTier, StatType, TeamColor
 from goa2.domain.models.card import Card
-from goa2.domain.models.unit import Hero, is_hero_unit
+from goa2.domain.models.unit import Hero, Minion, is_hero_unit
 from goa2.domain.state import GameState
 from goa2.domain.types import HeroID, UnitID
 from goa2.engine.filters_hex import FastTravelDestinationFilter
@@ -108,6 +108,7 @@ class HeuristicAgent:
         live_hints: bool = False,
         exact_cards: bool = False,
         card_rules: bool = True,
+        try_options: bool = True,
     ) -> None:
         """``exact_cards``: ask the engine's own card menu, on a copy of the
         game, which actions each card offers here (every card text, ~15 ms a
@@ -123,6 +124,9 @@ class HeuristicAgent:
         self._card_rules = card_rules
         # (request, state, team, enemies) of the latest hex request scored.
         self._enemies_memo: tuple[Any, ...] | None = None
+        # "Choose one" modes and which spell to cast: tried on a copy (below).
+        self._try_options = try_options
+        self._trials_memo: tuple[Any, ...] | None = None
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
@@ -788,6 +792,10 @@ class HeuristicAgent:
         if not opts:
             return "SKIP" if request.can_skip else None
 
+        if self._tried(request) and self._rng.random() < _OPTION_EXPLORATION:
+            # Keep the other modes in the games the nets learn from: what a
+            # mode prepares (a turret, a token) shows only later (05/12).
+            return selection_value(self._rng.choice(opts))
         if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER"):
             # Equal targets (a hero and a minion score the same) and "choose one"
             # modes break at random, not by list order.
@@ -817,10 +825,13 @@ class HeuristicAgent:
             team = self._acting_team(state, request)
             return self._hex_score(state, option, team, self._request_enemies(state, request, team))
 
+        if self._tried(request):
+            return self._option_trials(state, request).get(str(option.id), 0.0)
+
         if rt == "SELECT_NUMBER":
             if "raw" in option.metadata:
-                # A labelled "choose one" mode: the number is just its position, not
-                # an amount, so no mode is preferred (ties break at random).
+                # A labelled "choose one" mode, not tried: its number is just
+                # its position, so no mode is preferred (ties break at random).
                 return 0.0
             # An amount (push/move/repeat): more is usually better.
             return float(_as_int(selection_value(option)))
@@ -841,6 +852,35 @@ class HeuristicAgent:
 
         # Default: no preference between concrete options.
         return 0.0
+
+    def _tried(self, request: InputRequest) -> bool:
+        """Choices whose options say nothing by themselves: a labelled "choose
+        one" mode (its number is a position) or which prepared spell to cast."""
+        if not self._try_options or len(request.options) < 2:
+            return False
+        rt = request.request_type.value
+        if rt == "SELECT_NUMBER":
+            return all("raw" in o.metadata for o in request.options)
+        return rt == "SELECT_CARD" and request.prompt == _CAST_SPELL_PROMPT
+
+    def _option_trials(self, state: GameState, request: InputRequest) -> dict[str, float]:
+        """Each option played out on a copy until the hero's action ends (its
+        own later choices by the rule of thumb, which does not try options),
+        scored by what the action did, in the search's material units: lives,
+        gold, minions defeated (not those a wave push clears off the board,
+        which material read as a loss: killing the last enemy minion scored
+        below moving), plus how much closer to the fight the hero got. Rapid
+        Redeployment's "defeat a minion adjacent" beats "move and place the
+        Turret"; between two modes that only prepare something, a tie (05/12)."""
+        memo = self._trials_memo
+        if memo is not None and memo[0] is request and memo[1] is state:
+            return cast(dict[str, float], memo[2])
+        scores = {str(o.id): 0.0 for o in request.options}
+        hero = state.get_hero(HeroID(str(request.player_id)))
+        if hero is not None and hero.team is not None:
+            scores = {str(o.id): _play_out(self, state, request, o, hero) for o in request.options}
+        self._trials_memo = (request, state, scores)
+        return scores
 
     # --- scoring -----------------------------------------------------------
     def _defense_score(self, request: InputRequest, option: Any) -> float:
@@ -1517,6 +1557,92 @@ def _copied_primary_card(state: GameState, hero: Hero, card: Card) -> Card | Non
         (c for c in [*hero.played_cards, *hero.discard_pile] if c is not None and c.id == card_id),
         None,
     )
+
+
+_CAST_SPELL_PROMPT = "Choose a prepared spell to cast"  # goa2.engine.steps.spells
+# Share of tried choices answered at random (choose_input only; the search's
+# prior keeps the tried favourite).
+_OPTION_EXPLORATION = 0.25
+
+
+def _play_out(
+    agent: HeuristicAgent, state: GameState, request: Any, option: Any, hero: Hero
+) -> float:
+    from goa2.domain.input import InputResponse
+    from goa2.engine.probe import clone_state
+    from goa2.engine.session import GameSession
+
+    team = hero.team
+    assert team is not None
+    hero_id = str(hero.id)
+    events: list[Any] = []
+    where = state.get_positions(hero_id)
+    start = max((agent._position_score(state, p, team) or 0.0 for p in where), default=0.0)
+    inner = HeuristicAgent(seed=0, live_hints=agent._live_hints, try_options=False)
+    try:
+        trial = clone_state(state)
+        session = GameSession(trial)
+        result = session.advance(
+            InputResponse(request_id=request.id, selection=selection_value(option)),
+            stop_before_step=_action_over,
+        )
+        events.extend(result.events or [])
+        for _ in range(_PLAY_OUT_STEPS):
+            pending = result.input_request
+            if (
+                pending is None
+                or trial.current_actor_id != state.current_actor_id
+                or (trial.round, trial.turn) != (state.round, state.turn)
+            ):
+                break
+            owner = str(pending.player_id)
+            answer = inner.choose_input(
+                trial, pending, owned_hero_ids=frozenset({owner}), decision_owner_hero_id=owner
+            )
+            result = session.advance(
+                InputResponse(request_id=pending.id, selection=answer),
+                stop_before_step=_action_over,
+            )
+            events.extend(result.events or [])
+    except Exception:  # ponytail: an engine error leaves the option unscored, never a crash
+        return 0.0
+    # Where the hero ended up, against the fight as it stood: a wave the
+    # action pushed moves the fight, not the hero.
+    there = trial.get_positions(hero_id)
+    end = max((agent._position_score(state, p, team) or 0.0 for p in there), default=start)
+    enemy = TeamColor.BLUE if team == TeamColor.RED else TeamColor.RED
+    score = float(
+        (trial.teams[team].life_counters - state.teams[team].life_counters)
+        - (trial.teams[enemy].life_counters - state.teams[enemy].life_counters)
+    )
+    score += 0.1 * sum(
+        (h_after.gold - h_before.gold) * (1 if color == team else -1)
+        for color in (team, enemy)
+        for h_before, h_after in zip(
+            state.teams[color].heroes, trial.teams[color].heroes, strict=True
+        )
+    )
+    for event in events:
+        if event.event_type.value != "UNIT_DEFEATED" or not event.target_id:
+            continue
+        unit = state.get_unit(UnitID(str(event.target_id)))
+        if isinstance(unit, Minion):  # heroes count through lives above
+            score += 0.25 * unit.value * (1 if unit.team == enemy else -1)
+    return score + (end - start) / _TRIAL_ZONE_SCALE
+
+
+def _action_over(state: GameState, step: Any) -> bool:
+    """Stop a play-out where the action ends: the turn's wrap-up (the wave,
+    the next hero) is not what the option did, and cost most of the time."""
+    return type(step).__name__ == "FinalizeHeroTurnStep"
+
+
+# A tried option's own action rarely asks more than a few questions.
+_PLAY_OUT_STEPS = 30
+# A zone closer to the fight (10 position points) is worth half a life, about
+# a plain minion with its coins: a mode that defeats something now still
+# edges one that only relocates (Gydion's Magic Missile over Expeditious Retreat).
+_TRIAL_ZONE_SCALE = 20.0
 
 
 def _idle_in_base(state: GameState, hero: Hero, positions: list[Any]) -> bool:

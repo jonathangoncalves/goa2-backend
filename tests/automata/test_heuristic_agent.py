@@ -953,3 +953,37 @@ def test_in_its_own_base_a_hero_is_engaged_only_when_the_fight_is_beside_it() ->
 
     state.battle_zones = {lane: beach.id for lane in state.battle_zones}
     assert agent._engaged(state, tali, own)  # fight on the beach beside it
+
+
+def test_a_choose_one_mode_is_scored_by_what_it_does() -> None:
+    """05/12: Trinkets moved and placed the Turret with Rapid Redeployment
+    instead of defeating the unprotected heavy beside him; both modes scored 0."""
+    import goa2.scripts.trinkets_effects  # noqa: F401 - registers the card's effect
+    from goa2.domain.input import InputRequestType
+    from tests.engine.effects.builders import EffectScenarioBuilder, hero_card
+    from tests.engine.effects.runner import run_card
+
+    state = (
+        EffectScenarioBuilder()
+        .line_board(length=5)  # room ahead to move and place the Turret
+        .red_hero(
+            "hero_trinkets", at=(1, 0, -1), current_card=hero_card("Trinkets", "rapid_redeployment")
+        )
+        .blue_minion("blue_minion", at=(0, 0, 0))
+        .with_actor("hero_trinkets")
+        .build()
+    )
+    run = run_card(state, "hero_trinkets")
+    run.expect_input(InputRequestType.CHOOSE_ACTION).choose("SKILL")
+    request = run.expect_input(InputRequestType.SELECT_NUMBER).latest_request
+    assert request is not None
+    agent = HeuristicAgent(seed=0, live_hints=True)
+    scores = {str(o.id): agent.score_option(state, request, o) for o in request.options}
+    assert scores["2"] > scores["1"]  # defeat the minion beats move-and-place
+    assert "blue_minion" in state.entity_locations  # tried on a copy only
+
+    # The rule of thumb itself still tries the other mode now and then.
+    picks = {
+        HeuristicAgent(seed=s, live_hints=True).choose_input(state, request) for s in range(40)
+    }
+    assert picks == {1, 2}

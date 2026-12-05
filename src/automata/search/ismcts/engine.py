@@ -383,6 +383,19 @@ _EVIDENCE_FLOOR = 0.02
 # once gave each option ~2, and one lucky "hold" overrode the prior (Mrak,
 # game b2b29f57f0ea, 05/12).
 _EVIDENCE_MIN_VISITS = 8
+# Letting a hero die when the prior's favourite is a defense that saves it
+# takes twice the evidence: rollouts barely told the two apart and noise let
+# Tali die with Ancestral Totem in hand (game 4aa7a270ccab, 05/12). NebKher's
+# useful death (back beside his beach, fd88f5cd1711) was clear at this bar.
+_SAVING_DEFENSE_Z = 2.0
+_SAVING_DEFENSE_FLOOR = 0.05
+_DEFENSE_REQUESTS = frozenset({"DEFENSE_CARD", "SELECT_CARD_OR_PASS"})
+
+
+def is_defense(request: object) -> bool:
+    """Whether a surfaced request asks for a defense card (or a pass)."""
+    kind = getattr(getattr(request, "request_type", None), "value", None)
+    return kind in _DEFENSE_REQUESTS
 
 
 def choose_root_action(
@@ -390,6 +403,8 @@ def choose_root_action(
     legal: Sequence[Key],
     priors: dict[Key, float] | None,
     evidence_z: float | None,
+    *,
+    defense: bool = False,
 ) -> Key:
     """The root action a search plays.
 
@@ -426,14 +441,19 @@ def choose_root_action(
     ]
     best = root.children[max(explored, key=lambda key: root.children[key].q)]
 
-    def clearly_worse(key: Key) -> bool:
+    def clearly_worse(key: Key, z: float = evidence_z, floor: float = _EVIDENCE_FLOOR) -> bool:
         child = root.children[key]
         noise = math.sqrt(best.value_variance / best.visits + child.value_variance / child.visits)
         # Rollouts that all end alike measure no noise at all; a tiny gap
         # between two such actions is still not evidence.
-        return best.q - child.q > max(evidence_z * noise, _EVIDENCE_FLOOR)
+        return best.q - child.q > max(z * noise, floor)
 
-    if not clearly_worse(suggested):
+    if defense and suggested != "PASS":
+        # The favourite saves the hero (a pass would be the favourite if no
+        # card did): dying needs the stronger bar.
+        if not clearly_worse(suggested, _SAVING_DEFENSE_Z * evidence_z, _SAVING_DEFENSE_FLOOR):
+            return suggested
+    elif not clearly_worse(suggested):
         return suggested
     survivors = [key for key in explored if not clearly_worse(key)]
     return max(survivors, key=lambda key: (priors.get(key, 0.0), rank(key)))
@@ -2302,6 +2322,7 @@ __all__ = [
     "SearchProgressionError",
     "SearchResult",
     "choose_root_action",
+    "is_defense",
     "legal_keys",
     "root_priors",
     "search",

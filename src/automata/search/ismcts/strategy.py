@@ -18,7 +18,14 @@ from ..continuation import AgentContinuationPolicy, as_continuation_policy
 from ..contracts import ContinuationPolicy, LeafEvaluator, SearchPolicy
 from ..node import Key
 from ..root import RootTarget
-from .engine import CutoffObserver, SearchResult, choose_root_action, root_priors, search
+from .engine import (
+    CutoffObserver,
+    SearchResult,
+    choose_root_action,
+    is_defense,
+    root_priors,
+    search,
+)
 
 CandidateT = TypeVar("CandidateT")
 SearchRunner = Callable[..., SearchResult]
@@ -197,7 +204,11 @@ class ISMCTSStrategy:
         best = result.best_key
         if self._evidence_z is not None and len(candidates) > 1:
             best = choose_root_action(
-                result.root, candidates, root_priors(result), self._evidence_z
+                result.root,
+                candidates,
+                root_priors(result),
+                self._evidence_z,
+                defense=is_defense(root_target.request),
             )
         try:
             selected_index = candidates.index(best)

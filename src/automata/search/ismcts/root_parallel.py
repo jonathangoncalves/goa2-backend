@@ -39,6 +39,7 @@ from .engine import (
     SearchResult,
     _root_action_diagnostics,
     choose_root_action,
+    is_defense,
     root_priors,
     search,
 )
@@ -189,7 +190,9 @@ class RootParallelStrategy:
             logger.warning("root-parallel search: %s", "; ".join(errors))
 
         # Same rule as a single search, over the summed statistics.
-        best = choose_root_action(root, legal, priors, self._evidence_z)
+        best = choose_root_action(
+            root, legal, priors, self._evidence_z, defense=is_defense(root_target.request)
+        )
         result = SearchResult(root, best, _root_action_diagnostics(root, legal, priors))
         return StrategyResult(legal, legal.index(best), search_result=result)
 

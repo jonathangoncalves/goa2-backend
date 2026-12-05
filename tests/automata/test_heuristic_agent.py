@@ -1015,3 +1015,65 @@ def test_widget_wants_pyro_near_the_fight_not_at_home() -> None:
     pyro = state.token_pool[TokenType.PYRO][0]
     state.place_entity(str(pyro.id), free[1])
     assert bonus() == 0.0  # Pyro already in play
+
+
+def test_clearing_tokens_retrieving_and_helping_allies_are_scored() -> None:
+    """05/12: Tali cleared Widget's Pyro (scored 0 like an enemy token); card
+    retrieval and ally-only choices tied with skipping and were skipped."""
+    import automata.agents.heuristic_agent as H
+    from goa2.domain.input import InputRequestType, create_input_request
+    from goa2.domain.models.enums import TokenType
+    from goa2.engine.topology import get_topology_service
+
+    state = GameSetup.create_game(
+        DEFAULT_MAP, ["Tali", "Widget"], ["Min"], game_type="LONG", seed=1
+    )
+    tali = state.get_hero(HeroID("hero_tali"))
+    assert tali is not None and tali.team is not None
+    free = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+    state.place_entity("hero_tali", free[0])
+    near = next(h for h in free[1:] if get_topology_service().distance(free[0], h, state) == 1)
+    pyro = state.token_pool[TokenType.PYRO][0]
+    pyro.owner_id = HeroID("hero_widget")
+    state.place_entity(str(pyro.id), near)
+    agent = HeuristicAgent(seed=0, live_hints=True)
+    clear = create_input_request(
+        request_type=InputRequestType.SELECT_UNIT,
+        player_id="hero_tali",
+        prompt="Select tokens to clear. (0/6)",
+        options=[str(pyro.id)],
+        can_skip=True,
+    )
+    assert agent.score_option(state, clear, clear.options[0]) < 0
+    assert agent.choose_input(state, clear) == "SKIP"
+    assert not H._enemy_token_in_reach(state, "hero_tali", tali.team)
+    pyro.owner_id = HeroID("hero_min")  # an enemy's token: clear it
+    assert agent.score_option(state, clear, clear.options[0]) > 0
+    assert H._enemy_token_in_reach(state, "hero_tali", tali.team)
+
+    gone, kept = tali.hand[0], tali.hand[1]
+    tali.discard_card(gone)
+    retrieve = create_input_request(
+        request_type=InputRequestType.SELECT_CARD,
+        player_id="hero_tali",
+        prompt="Select a discarded card to retrieve (optional)",
+        options=[str(gone.id)],
+        can_skip=True,
+    )
+    assert agent.score_option(state, retrieve, retrieve.options[0]) > 0
+    from_hand = create_input_request(
+        request_type=InputRequestType.SELECT_CARD,
+        player_id="hero_tali",
+        prompt="Discard a card",
+        options=[str(kept.id)],
+    )
+    assert agent.score_option(state, from_hand, from_hand.options[0]) == 0.0
+
+    ally = create_input_request(
+        request_type=InputRequestType.SELECT_UNIT,
+        player_id="hero_tali",
+        prompt="Select a friendly hero with a discarded card",
+        options=["hero_widget"],
+        can_skip=True,
+    )
+    assert agent.score_option(state, ally, ally.options[0]) > 0

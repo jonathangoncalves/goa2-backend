@@ -66,3 +66,20 @@ def test_once_the_favourite_is_ruled_out_the_prior_picks_among_the_rest() -> Non
         }
     )
     assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "skill"
+
+
+def test_letting_a_hero_die_needs_stronger_evidence_than_other_overrides() -> None:
+    """05/12: Tali passed with Ancestral Totem in hand and died on noise."""
+    priors = {"totem": 0.9, "PASS": 0.1}
+    # PASS ahead by ~2.4 standard errors: an ordinary override at z=2, not
+    # enough to give up the defense that saves the hero.
+    root = _root({"totem": [0.30, 0.50] * 6, "PASS": [0.40, 0.60] * 6})
+    assert choose_root_action(root, list(priors), priors, 2.0) == "PASS"
+    assert choose_root_action(root, list(priors), priors, 2.0, defense=True) == "totem"
+    # A large gap still lets the hero die (NebKher back beside his beach).
+    root = _root({"totem": [0.20, 0.30] * 6, "PASS": [0.50, 0.60] * 6})
+    assert choose_root_action(root, list(priors), priors, 2.0, defense=True) == "PASS"
+    # With no saving card the prior favours PASS: nothing changes.
+    weak = {"PASS": 0.9, "weak": 0.1}
+    root = _root({"PASS": [0.30, 0.50] * 6, "weak": [0.40, 0.60] * 6})
+    assert choose_root_action(root, list(weak), weak, 2.0, defense=True) == "weak"

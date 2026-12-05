@@ -80,6 +80,8 @@ _LIVE_OPENING_BONUS = 1.5
 # (Jonathan, 05/12), so the push holds while Pyro is out of play and the
 # radius reaches a battle zone.
 _PYRO_CARD_ID = "dragon_bond"
+# The engine's clear action (goa2 engine/steps/cards.py); a count follows it.
+_CLEAR_PROMPT = "Select tokens to clear."
 # Fast travel usually beats walking (Jonathan, 29/11/2026), unless walking
 # reaches another zone holding enemy units or the card's movement does
 # something of its own.
@@ -812,6 +814,10 @@ class HeuristicAgent:
             )
         else:
             best = max(opts, key=lambda o: self.score_option(state, request, o))
+        if request.can_skip and self.score_option(state, request, best) < 0:
+            # Every option hurts (an ally's token to clear): taking none is
+            # better. Tali cleared Widget's Pyro, game 4aa7a270ccab (05/12).
+            return "SKIP"
         return selection_value(best)
 
     def score_option(self, state: GameState, request: InputRequest, option: Any) -> float:
@@ -827,7 +833,15 @@ class HeuristicAgent:
             return self._action_score(state, request, option)
 
         if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN"):
-            return self._unit_score(state, option, self._acting_team(state, request))
+            team = self._acting_team(state, request)
+            if request.prompt.startswith(_CLEAR_PROMPT):
+                return _clear_score(state, str(option.id), team)
+            if all(self._unit_team(state, str(o.id)) == team for o in request.options):
+                # Only allies on offer (one who may retrieve a card, one to
+                # swap with): helping beats skipping, which the -5 below made
+                # win (Tali, Snorri, sweep of 05/12).
+                return 1.0
+            return self._unit_score(state, option, team)
 
         if rt in ("SELECT_HEX", "MOVEMENT_HEX", "FAST_TRAVEL_DESTINATION", "CHOOSE_RESPAWN_HEX"):
             team = self._acting_team(state, request)
@@ -846,6 +860,12 @@ class HeuristicAgent:
 
         if rt in ("DEFENSE_CARD", "SELECT_CARD_OR_PASS"):
             return self._defense_score(request, option)
+
+        if rt == "SELECT_CARD" and _in_discard(state, request.player_id, str(option.id)):
+            # A card back from the discard pile (retrieved, or performed):
+            # unscored, skipping tied with it (Tali, Misa, Brogan, Wuk,
+            # Ursafar, Garrus in the sweep of 05/12).
+            return 1.0
 
         if rt == "CHOOSE_RESPAWN":
             # Back on the board beats waiting a turn off it.
@@ -919,6 +939,10 @@ class HeuristicAgent:
             card = hero.current_turn_card if hero else None
             if card is not None and card.id in _LIVE_OPENING_CARD_IDS:
                 return fallback + _LIVE_OPENING_BONUS
+        if action == ActionType.CLEAR:
+            actor = str(state.current_actor_id or request.player_id)
+            team = self._acting_team(state, request)
+            return fallback if _enemy_token_in_reach(state, actor, team) else -1.0
         if action not in (ActionType.MOVEMENT, ActionType.FAST_TRAVEL, ActionType.ATTACK):
             return fallback
 
@@ -1651,6 +1675,43 @@ _PLAY_OUT_STEPS = 30
 # a plain minion with its coins: a mode that defeats something now still
 # edges one that only relocates (Gydion's Magic Missile over Expeditious Retreat).
 _TRIAL_ZONE_SCALE = 20.0
+
+
+def _token_team(state: GameState, token_id: str) -> TeamColor | None:
+    """The team of the hero who placed ``token_id``, if any."""
+    for pool in state.token_pool.values():
+        for token in pool:
+            if str(token.id) == token_id:
+                owner = state.get_hero(HeroID(str(token.owner_id))) if token.owner_id else None
+                return owner.team if owner else None
+    return None
+
+
+def _clear_score(state: GameState, token_id: str, team: TeamColor) -> float:
+    """Clearing an enemy's token helps; an ally's (Widget's Pyro) hurts."""
+    owner = _token_team(state, token_id)
+    if owner is None:
+        return 0.0
+    return -5.0 if owner == team else 5.0
+
+
+def _enemy_token_in_reach(state: GameState, hero_id: str, team: TeamColor) -> bool:
+    """An enemy's token the clear action can take: adjacent to the hero."""
+    topology = get_topology_service()
+    positions = state.get_positions(hero_id)
+    for pool in state.token_pool.values():
+        for token in pool:
+            where = state.entity_locations.get(token.id)
+            if where is None or _token_team(state, str(token.id)) in (None, team):
+                continue
+            if any(topology.distance(p, where, state) <= 1 for p in positions):
+                return True
+    return False
+
+
+def _in_discard(state: GameState, player_id: str, card_id: str) -> bool:
+    hero = state.get_hero(HeroID(player_id))
+    return hero is not None and any(str(c.id) == card_id for c in hero.discard_pile)
 
 
 def _pyro_wanted(state: GameState, card: Card, positions: list[Any]) -> bool:

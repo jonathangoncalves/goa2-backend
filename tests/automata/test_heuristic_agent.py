@@ -1077,3 +1077,34 @@ def test_clearing_tokens_retrieving_and_helping_allies_are_scored() -> None:
         can_skip=True,
     )
     assert agent.score_option(state, ally, ally.options[0]) > 0
+
+
+def test_mortimer_wants_zombies_in_the_fight() -> None:
+    """05/12 (Jonathan): Mortimer puts zombies in the battle zone, like Widget's
+    Pyro: Awaken! gets the push while no zombie is in a battle zone and it can
+    place one there (beside him, or on a spawn point in radius)."""
+    from goa2.domain.models.enums import TokenType
+
+    state = GameSetup.create_game(DEFAULT_MAP, ["Mortimer"], ["Min"], game_type="LONG", seed=1)
+    mortimer = state.get_hero(HeroID("hero_mortimer"))
+    assert mortimer is not None
+    awaken = next(c for c in mortimer.deck if c.id == "awaken")
+    agent = HeuristicAgent(seed=0, live_hints=True)
+
+    def bonus() -> float:
+        here = state.get_positions("hero_mortimer")
+        return agent._live_card_hint(state, mortimer, awaken, here, {ActionType.SKILL})
+
+    state.battle_zones = {lane: "Mid" for lane in state.battle_zones}
+    assert bonus() == 0.0  # at home, the fight in Mid
+    mid = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+    state.place_entity("hero_mortimer", mid[0])
+    assert bonus() > 0.0  # in the fight, no zombie there
+    zombies = state.token_pool[TokenType.ZOMBIE]
+    home = next(
+        h for h in state.board.zones["RedBase"].hexes if not state.board.get_tile(h).is_obstacle
+    )
+    state.place_entity(str(zombies[0].id), home)
+    assert bonus() > 0.0  # a zombie far from the fight does not count
+    state.place_entity(str(zombies[1].id), mid[1])
+    assert bonus() == 0.0  # one in the fight already

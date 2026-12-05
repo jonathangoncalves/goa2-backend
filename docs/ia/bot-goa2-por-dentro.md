@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v87 · 05/12** — Regra nova sua: cada piora de velocidade vem com uma melhora. A primeira: partidas automáticas sem as cópias de "desfazer", ~19% mais rápidas, mesmos lances (→ Velocidade).
 - **v86 · 05/12** — Quanto vale cada coisa nas partidas do degrau 1: moedas e upgrades pesam no começo e somem no fim; a onda, com vidas iguais, não pesa (→ A nota no fim da simulação).
 - **v85 · 05/12** — Regra da praia revertida, a seu pedido (→ Decisões do Jonathan, Partidas avaliadas com você).
 - **v84 · 05/12** — A regra da praia é proposta minha, não decisão sua (eu tinha registrado como aprovada) (→ A regra de bolso hoje, Partidas avaliadas com você).
@@ -552,6 +553,8 @@ Todos contra o bot de referência, menos o último. Confrontos 3v3 da noite: 30 
 
 O tempo vai quase todo para o motor de regras, que roda em Python: cada decisão simula muitas continuações, e cada uma copia o estado e avança as regras. A rede é pequena, então a placa de vídeo sozinha não resolve. **Toda otimização é conferida:** a mesma partida, com a mesma seed, tem que sair idêntica lance a lance (`runs/scripts/engine_parity.py`). Otimizações que não mudam resultado dão gabaritos idênticos e podem entrar até no meio de uma geração.
 
+**Regra (05/12, sua):** cada piora de velocidade vem acompanhada de uma melhora, medida na mesma régua.
+
 ### O que já foi feito
 
 | Data | O que mudou | Ganho |
@@ -566,6 +569,7 @@ O tempo vai quase todo para o motor de regras, que roda em Python: cada decisão
 | 03/12 | Copiar uma carta sem copiar os dois dicionários que nunca mudam depois de criada | cópia do estado 2,7 → 1,4 ms |
 | 03/12 | Regra de bolso calcula as posições inimigas (com a checagem de imunidade) uma vez por pergunta pendente, não por casa | 0,153 → 0,051 s por simulação |
 | 04/12 | Seis ajustes no caminho do gabarito (`a8b733a`, abaixo) | 55,7 → 48,0 s, valores idênticos (−14%) |
+| 05/12 | Partidas automáticas (rodador de partidas e ensaios da regra de bolso) sem as cópias de "desfazer": a sessão do motor copiava o estado inteiro antes de cada pedido ao dono do turno, e só humano desfaz; a busca já desligava. Mesmos lances (resumo f237736743d3 antes e depois). Paga os ~11% das correções da regra de bolso do mesmo dia. | régua da regra de bolso 18,5 → 15,0 s (−19%) |
 
 **Python 3.14 (30/11).** Mesma partida e seed em cada versão, estado final idêntico em todas. Médias de 2 rodadas, em segundos:
 

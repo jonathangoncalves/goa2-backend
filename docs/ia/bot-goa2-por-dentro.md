@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v73 · 05/12** — Degrau 1 aprovado (h2-b: 84% de imitação, carta 72%, defesa 96%); partidas da tabela cega apagadas; a busca só contraria a regra de bolso com 8+ simulações em cada opção (Mrak parado na base) (→ Treinos e resultados, A busca).
 - **v72 · 05/12** — Decidido: os outros 14 heróis entram ainda no degrau 1 (→ Decisões do Jonathan).
 - **v71 · 05/12** — Tabela v4 resolve a defesa (54% → 96%, no teto); escolha de carta caiu para 53% nesta rodada, provavelmente treino curto; degrau 1 aguarda a h2-b (→ Treinos e resultados).
 - **v70 · 04/12** — Segunda rede do degrau 1: carta 72% (perto do teto), defesa parada em 54%; tabela v4 leva à rede os números da pergunta (valor do ataque, defesa de cada carta, valor de cada ação); geração h2 e treinos do fim de semana (→ O que a rede enxerga, Treinos e resultados, Geração de partidas).
@@ -426,6 +427,18 @@ Mais partidas resolveram a escolha de carta (perto do teto) e a de casa. A defes
 
 A defesa foi ao teto: era mesmo falta do valor do ataque. A escolha de carta caiu para 53%, e a curva de treino sugere o motivo: na h1-b, o erro das jogadas despencou entre os passos 5.000 e 6.000 (0,566 → 0,479), o ponto em que a rede "pegou" a escolha de carta; na h2-a a queda veio mais tarde e ainda estava em curso no passo 8.000 (0,554 → 0,518 → 0,493). A h2-b (12.000 partidas, 16.000 passos) confirma ou desmente.
 
+**Quarta rede (`h2-b-model`, 05/12 9h15) — degrau 1 aprovado:** 11.525 partidas da h2, 16.000 passos, conferida nas mesmas 512 separadas da h2-a. Erro das jogadas 0,34; quem ganha 75,6% (erro 0,549, igual à h2-a: mais partidas não melhoraram essa parte, e o treino chega a 0,43, então ela está decorando; fica para o degrau 2).
+
+| Tipo | h2-a | **h2-b** | Teto |
+|---|---|---|---|
+| Escolher a ação da carta | 95,2% | **98,3%** | 99,8% |
+| Escolher a carta (planejamento) | 53,3% | **72,4%** | 78,7% |
+| Escolher casa | 81,5% | **85,0%** | (ordem) |
+| Carta ou passar (defesa) | 96,2% | **96,2%** | 96,2% |
+| Total | 76,8% | **84,2%** | ~79% |
+
+A escolha de carta voltou a 72% (a mesma da h1-b): a queda da h2-a era treino curto. Com isso a rede imita a regra de bolso perto do teto em todos os tipos grandes, e o degrau 1 está aprovado. As partidas da tabela cega (g0 a g7 no PC, mac-g6 e mac-g7 no Mac, ~34 GB) foram apagadas, como combinado; os modelos ficaram.
+
 **Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 
 > Daqui para baixo, tudo foi medido com a tradução cega (→ O que a rede enxerga). Vale como história e para comparar entre si, não como limite da rede.
@@ -638,6 +651,8 @@ A v3 não deixou a gravação mais lenta. Em 03/12, montar a "foto" já custava 
 ### A trava: quando a busca pode contrariar a regra de bolso
 
 Desde 28/11, a busca só troca a escolha da regra de bolso quando há evidência: a medição mostrou que, nas jogadas calmas, ela escolhia no ruído. Com a trava de 2 desvios, a sorte sozinha passava em ~2% a 5% das comparações sem diferença real (mais quando há várias alternativas). Em 03/12, a seu pedido, a trava subiu para 3 desvios (`PROD_EVIDENCE_Z`): ~0,1%. O custo: a busca só contraria a regra de bolso quando ganha com folga grande. Vale para o servidor e os confrontos; o gerador de partidas e o gabarito não usam trava. Nas três partidas até 03/12, os bots jogaram a carta da regra de bolso em 83% das escolhas (211 de 253).
+
+Desde 05/12 (`51a12d9`), a trava também exige **8 simulações ou mais em cada uma das duas opções** comparadas; antes bastavam 2. Com o PC ocupado pela geração, a busca do servidor fez ~2 simulações por opção, a variação medida saiu quase zero, e um "ficar parado" com sorte passou a trava: o Mrak ficou na base na rodada 1 da partida `b2b29f57f0ea`. Com 30 segundos (56 simulações), a mesma posição mantém a viagem rápida, embora as simulações ainda deem nota um pouco maior a ficar (0,62 contra 0,53, dentro da margem).
 
 ### A regra de bolso hoje
 

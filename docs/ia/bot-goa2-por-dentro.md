@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v76 · 05/12** — Sim/não prefere "sim" (NebKher sem rir); o round 2 da partida de teste foi jogado antes das correções da v75 (→ A regra de bolso hoje).
 - **v75 · 05/12** — Correções da partida com heróis novos: Razzle sai da base, habilidade que não muda nada vale zero, e a busca volta a ouvir a regra de bolso depois de descartar a favorita (→ A busca, A regra de bolso hoje).
 - **v74 · 05/12** — Partidas da h1 (tabela v3) apagadas, com o seu ok (→ Treinos e resultados, Geração de partidas).
 - **v73 · 05/12** — Degrau 1 aprovado (h2-b: 84% de imitação, carta 72%, defesa 96%); partidas da tabela cega apagadas; a busca só contraria a regra de bolso com 8+ simulações em cada opção (Mrak parado na base) (→ Treinos e resultados, A busca).
@@ -665,6 +666,7 @@ Também desde 05/12 (`d59f8d8`): quando a busca descarta a favorita da regra de 
 - Herói e lacaio valem o mesmo como alvo, com desempate por sorteio (30/11, `60ad569`); antes eram 10 e 5. Aliado como alvo vale −5.
 - A posição conta a distância até a zona de batalha (29/11). Avança para o trono e defende quando ia morrer.
 - Herói de várias peças (Razzle): andar e viagem rápida valem o que a melhor peça ganha com eles (05/12, `d59f8d8`). Antes essa conta era pulada e valia a nota fixa, em que qualquer habilidade (4) ganhava da viagem rápida (3,5): a Razzle trocava de lugar com um aliado dentro da base em vez de sair.
+- Pergunta de sim/não (usar a passiva da carta, a risada do NebKher): "sim" vale 1 e "não" vale 0 (05/12). A regra de bolso já respondia "sim" pela ordem da lista, mas a busca desempatava no ruído e o NebKher jogou a Diabolical Laughter sem rir, duas vezes.
 - Habilidade que não muda nada vale o mesmo que ficar parado (05/12): se o texto da habilidade é só de efeitos automáticos, ela é testada numa cópia do jogo, passo a passo; se nenhum passo muda o jogo, não conta como habilidade (Crowd Control da Razzle com uma peça só). Habilidade que muda algo inútil (trocar com aliado na base) não é pega: isso já seria julgar estilo. Custo: ~5% do tempo da regra de bolso.
 - Viagem rápida: qualquer destino vale mais que pular. Renasce sempre que pode (29/11).
 - "Escolha um": não prefere nenhuma opção (01/12, `2e5a2da`).

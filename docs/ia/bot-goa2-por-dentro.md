@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v88 · 05/12** — Tabela v5: a rede passa a ver as runas do Snorri, qual em cada turno e qual está ativa (→ O que a rede enxerga).
 - **v87 · 05/12** — Regra nova sua: cada piora de velocidade vem com uma melhora. A primeira: partidas automáticas sem as cópias de "desfazer", ~19% mais rápidas, mesmos lances (→ Velocidade).
 - **v86 · 05/12** — Quanto vale cada coisa nas partidas do degrau 1: moedas e upgrades pesam no começo e somem no fim; a onda, com vidas iguais, não pesa (→ A nota no fim da simulação).
 - **v85 · 05/12** — Regra da praia revertida, a seu pedido (→ Decisões do Jonathan, Partidas avaliadas com você).
@@ -224,6 +225,10 @@ O motor manda, junto com cada pergunta, números que o jogador vê no site e que
 | As outras | nada além das opções | — |
 
 Motivo: a defesa ficou em ~54% com as duas redes da v3 (teto ~96%), mesmo com 2,7× mais partidas, enquanto a escolha de carta subiu de 52% para 72%. Sem o valor do ataque a rede não sabe quanto precisa segurar. O teste do degrau 1 confere que esses números chegam preenchidos numa partida de verdade.
+
+### Tabela v5: as runas do Snorri (05/12, `54ddc49`)
+
+Até a v4, a rede via só quantas runas o Snorri tinha. Na partida `4aa7a270ccab`, a regra de bolso deu nota 0 a cada runa ao colocá-las, a busca teve 15 simulações para 4 runas (abaixo do mínimo de 8), e a nota das cartas dele não mudava com nenhuma runa: ninguém planejava em torno delas. Pela sua regra, isso é estilo, para a rede aprender, e ela precisa enxergar: cada herói agora leva a runa embaixo de cada turno (1 a 4) e a runa ativa no turno de agora (machado, pássaro, bigorna, chifre; "faltando" para quem não tem). Tabela de decisão v5 (`d17a97278614`), de valor v3 (`20486ea93465`). As partidas e redes do degrau 1 (v4) deixam de carregar; serão refeitas com os heróis novos. A tradução não ficou mais lenta (58,1 → 57,4 ms por momento, dentro do ruído). O servidor ao vivo segue com a tabela antiga, que a rede exp-c usa.
 
 ### O que ainda fica de fora
 

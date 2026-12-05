@@ -54,3 +54,15 @@ def test_among_equally_rated_actions_the_search_decides() -> None:
 def test_a_tiny_gap_between_noiseless_actions_is_not_evidence() -> None:
     root = _root({"move": [0.500] * 8, "hold": [0.505] * 8, "skill": [0.5]})
     assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "move"
+
+
+def test_once_the_favourite_is_ruled_out_the_prior_picks_among_the_rest() -> None:
+    # move is clearly worse; hold edges skill, but well inside the noise.
+    root = _root(
+        {
+            "move": [0.30, 0.32, 0.31, 0.29] * 2,
+            "hold": [0.50, 0.70, 0.60, 0.65] * 2,
+            "skill": [0.45, 0.65, 0.55, 0.60] * 2,
+        }
+    )
+    assert choose_root_action(root, list(PRIORS), PRIORS, 2.0) == "skill"

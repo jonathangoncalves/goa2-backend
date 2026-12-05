@@ -865,18 +865,42 @@ class HeuristicAgent:
         try:
             actor_id = str(state.current_actor_id or request.player_id)
             board_actor_id = state.resolve_board_actor(actor_id)
-            current = state.get_position(board_actor_id)
-            actor = state.get_unit(UnitID(board_actor_id))
             hero = state.get_hero(HeroID(actor_id))
         except (AttributeError, KeyError, TypeError, ValueError):
             return fallback
-        if (
-            current is None
-            or actor is None
-            or hero is None
-            or hero.is_multi_piece
-            or hero.current_turn_card is None
-        ):
+        if hero is None or hero.current_turn_card is None:
+            return fallback
+        # A multi-piece hero (Razzle) picks the acting piece after the action:
+        # the action is worth what its best piece makes of it. Scored at the
+        # flat priority instead, any skill beat moving out of base (05/12).
+        pieces = [board_actor_id]
+        if hero.is_multi_piece and board_actor_id == actor_id:
+            pieces = list(state.get_piece_ids(actor_id))
+        return max(
+            (
+                self._piece_action_score(state, request, option, action, actor_id, piece, hero)
+                for piece in pieces
+            ),
+            default=fallback,
+        )
+
+    def _piece_action_score(
+        self,
+        state: GameState,
+        request: InputRequest,
+        option: Any,
+        action: Any,
+        actor_id: str,
+        board_actor_id: str,
+        hero: Hero,
+    ) -> float:
+        fallback = float(self._action_priority(option))
+        try:
+            current = state.get_position(board_actor_id)
+            actor = state.get_unit(UnitID(board_actor_id))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return fallback
+        if current is None or actor is None or hero.current_turn_card is None:
             return fallback
 
         if action == ActionType.ATTACK:
@@ -1243,7 +1267,8 @@ def _text_open(
     castable spells. None: the text could not be built, or it adds nothing to
     the quick checks (it opens with a plain attack or an action)."""
     key = card.current_effect_id
-    if key is None or _PLAIN_TEXT_EFFECTS.get(key):
+    skill = card.current_primary_action in (ActionType.SKILL, ActionType.DEFENSE_SKILL)
+    if key is None or (_PLAIN_TEXT_EFFECTS.get(key) and not skill):
         return None
     steps = _card_steps(state, hero, card)
     if steps is None:
@@ -1251,7 +1276,7 @@ def _text_open(
     if steps:
         _PLAIN_TEXT_EFFECTS[key] = _opens_plainly(steps[0])
         if _PLAIN_TEXT_EFFECTS[key]:
-            return None
+            return False if skill and _skill_changes_nothing(state, hero, steps) else None
     saved = state.current_actor_id
     state.current_actor_id = hero.id  # choices measure from the actor, as in play
     try:
@@ -1409,6 +1434,42 @@ def _walk_text(
         if card.current_primary_action == ActionType.ATTACK:
             continue  # on an attack card the attack is the point: read on to it
         return True  # a skill that changes the game does something
+    return True
+
+
+# What a skill step can change, cheapest to compare first (a change usually
+# shows early); logs, the stack and the context are bookkeeping.
+_GAME_FIELDS = (
+    "entity_locations",
+    "active_effects",
+    "markers",
+    "misc_entities",
+    "token_pool",
+    "teams",
+)
+
+
+def _skill_changes_nothing(state: GameState, hero: Hero, steps: list[Any]) -> bool:
+    """A skill text of automatic steps only, none of which changes the game here,
+    tried one by one on a copy: Razzle's Crowd Control with a single piece
+    removes nobody (05/12). Any choice, attack, condition, input or expansion
+    counts as doing something."""
+    from goa2.engine.probe import clone_state
+    from goa2.engine.steps import AttackSequenceStep
+
+    for step in steps:
+        if isinstance(step, AttackSequenceStep) or not _opens_plainly(step):
+            return False
+        try:
+            trial = clone_state(state)
+            trial.current_actor_id = hero.id
+            result = step.model_copy(deep=True).resolve(trial, {})
+        except Exception:  # ponytail: an engine error keeps the old answer, never a crash
+            return False
+        if result.requires_input or result.new_steps or result.abort_action:
+            return False
+        if any(getattr(trial, field) != getattr(state, field) for field in _GAME_FIELDS):
+            return False
     return True
 
 

@@ -397,7 +397,10 @@ def choose_root_action(
     the higher Q, then the caller's order. With it: the prior's favourite (the
     robust child among equally rated ones), unless the best-valued action
     beats it by more than ``evidence_z`` standard errors of the two means,
-    both explored at least ``_EVIDENCE_MIN_VISITS`` times.
+    both explored at least ``_EVIDENCE_MIN_VISITS`` times. Then the actions
+    the best one clearly beats are dropped and the prior picks among the rest:
+    ruling out the favourite is no evidence that the best-valued action beats
+    the prior's next choice (Trinkets holding instead of moving, 05/12).
     """
 
     # ``max`` iterates in the caller's order, so ties break toward earlier
@@ -421,15 +424,19 @@ def choose_root_action(
     explored = [
         key for key in legal if (c := root.children.get(key)) and c.visits >= _EVIDENCE_MIN_VISITS
     ]
-    challenger = max(explored, key=lambda key: root.children[key].q, default=suggested)
-    if challenger == suggested:
+    best = root.children[max(explored, key=lambda key: root.children[key].q)]
+
+    def clearly_worse(key: Key) -> bool:
+        child = root.children[key]
+        noise = math.sqrt(best.value_variance / best.visits + child.value_variance / child.visits)
+        # Rollouts that all end alike measure no noise at all; a tiny gap
+        # between two such actions is still not evidence.
+        return best.q - child.q > max(evidence_z * noise, _EVIDENCE_FLOOR)
+
+    if not clearly_worse(suggested):
         return suggested
-    rival = root.children[challenger]
-    noise = math.sqrt(rival.value_variance / rival.visits + kept.value_variance / kept.visits)
-    # Rollouts that all end alike measure no noise at all; a tiny gap between
-    # two such actions is still not evidence.
-    margin = max(evidence_z * noise, _EVIDENCE_FLOOR)
-    return challenger if rival.q - kept.q > margin else suggested
+    survivors = [key for key in explored if not clearly_worse(key)]
+    return max(survivors, key=lambda key: (priors.get(key, 0.0), rank(key)))
 
 
 def root_priors(result: SearchResult) -> dict[Key, float] | None:

@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v72 · 05/12** — Decidido: os outros 14 heróis entram ainda no degrau 1 (→ Decisões do Jonathan).
 - **v71 · 05/12** — Tabela v4 resolve a defesa (54% → 96%, no teto); escolha de carta caiu para 53% nesta rodada, provavelmente treino curto; degrau 1 aguarda a h2-b (→ Treinos e resultados).
 - **v70 · 04/12** — Segunda rede do degrau 1: carta 72% (perto do teto), defesa parada em 54%; tabela v4 leva à rede os números da pergunta (valor do ataque, defesa de cada carta, valor de cada ação); geração h2 e treinos do fim de semana (→ O que a rede enxerga, Treinos e resultados, Geração de partidas).
 - **v69 · 04/12** — Ideias para quando o modelo estiver sólido: jogar contra ele, níveis de dificuldade e chance de vitória ao vivo (→ Para quando tivermos um modelo sólido).
@@ -800,6 +801,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 04/12 | O bot ao vivo segue com a `policy-exp-c` até uma rede nova vencê-la. |
 | 04/12 | Relações entre unidades (caminho, linha de visão, ameaça): decidir depois do resultado do primeiro treino do degrau 1 ("antes do treino está cedo para dizer"), porque custam velocidade. |
 | 04/12 | Trava de núcleos desligada no fim de semana (sexta 19h20): 100% para a geração até você avisar que voltou a trabalhar. |
+| 05/12 | Os outros 14 heróis entram ainda no degrau 1, quando eu achar que vale (depois de o degrau 1 passar com os 18): antes, partidas de bot só com os heróis novos para achar travamentos; depois, conferência da imitação herói por herói. Você pode jogar algumas partidas só com heróis novos para testar. |
 
 ## Para quando tivermos um modelo sólido
 

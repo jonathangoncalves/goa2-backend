@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v95 · 05/12** — Varredura equilibrada dos 32 heróis rodando (6.400 partidas de regra de bolso, 320 com a busca), parciais na página de acompanhamento, seção Heróis.
 - **v94 · 05/12** — Wuk (árvores) e Trinkets (torreta) entram na regra das peças (→ A regra de bolso hoje).
 - **v93 · 05/12** — Mortimer testado nas 6 partidas da varredura: zumbis na luta desde o round 1 e 4 vitórias em 6 (antes 2) (→ A regra de bolso hoje).
 - **v92 · 05/12** — Mortimer chama os zumbis para a luta, com a mesma regra do Pyro do Widget, que passa a contar o Pyro longe da luta como ausente (→ A regra de bolso hoje).

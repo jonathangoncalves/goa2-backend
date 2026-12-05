@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v80 · 05/12** — Na própria base, com a luta longe, sair ganha de habilidade (Tali presa na base) (→ A regra de bolso hoje, Decisões do Jonathan).
 - **v79 · 05/12** — Varredura dos 32 heróis: o que marca e o resultado das 2.000 partidas só de regra de bolso (→ Como evitamos falhas silenciosas).
 - **v78 · 05/12** — Pesado imune não atrai mais, nem a uma morte de abrir: três bots parados no pesado sem matar o protetor (→ A regra de bolso hoje, Decisões do Jonathan).
 - **v77 · 05/12** — Geração parada até corrigir os heróis novos; NebKher ri sem ser perguntado; lista das perguntas de sim/não que sobram (→ A regra de bolso hoje, Geração de partidas, Decisões do Jonathan).
@@ -256,7 +257,7 @@ A comparação com regras bobas teria pegado a cegueira já nos primeiros treino
 - com a busca (`SWEEP_SEARCH=<segundos>`): cada vez que a busca contraria a regra de bolso, e cada vez que a busca falha e cai na regra de bolso;
 - vitórias por herói (um herói muito acima ou abaixo costuma ser erro da regra de bolso com ele).
 
-Primeira rodada, 2.000 partidas só de regra de bolso (Mac): nenhuma travou nem deu erro; só 1 parada pelo seu critério; nenhum "ficar podendo agir", "não" ou habilidade seguida de "pular" (os casos da sua partida vieram da busca). O sinal "preso fora da luta" é frequente, mas nem sempre erro: fora da zona de batalha o herói pode estar bloqueando a viagem rápida do inimigo (só se viaja entre zonas sem inimigos), como a Silverarrow na praia do adversário. Caso que parece erro: a Tali renascendo na base e passando 3 turnos lá usando habilidades (a regra "habilidade ganha de andar quando há herói inimigo a até 6 casas"). Vitórias com a regra de bolso: Razzle 26%, Misa 30%, Tigerclaw 33%, Trinkets 36% contra Rowenna 76%, Mrak 75%, Garrus 68%, Whisper 68%.
+Primeira rodada, 2.000 partidas só de regra de bolso (Mac): nenhuma travou nem deu erro; só 1 parada pelo seu critério; nenhum "ficar podendo agir", "não" ou habilidade seguida de "pular" (os casos da sua partida vieram da busca). O sinal "preso fora da luta" é frequente, mas nem sempre erro: fora da zona de batalha o herói pode estar bloqueando a viagem rápida do inimigo (só se viaja entre zonas sem inimigos), como a Silverarrow na praia do adversário. Caso que era erro: a Tali renascendo na base e passando 3 turnos lá usando habilidades (a regra "habilidade ganha de andar quando há herói inimigo a até 6 casas"); corrigido (→ A regra de bolso hoje). Vitórias com a regra de bolso: Razzle 26%, Misa 30%, Tigerclaw 33%, Trinkets 36% contra Rowenna 76%, Mrak 75%, Garrus 68%, Whisper 68%.
 
 **Regra do Jonathan (04/12):** toda mudança no fluxo de geração é medida antes e depois, para não piorar sem decidir.
 
@@ -681,6 +682,7 @@ Também desde 05/12 (`d59f8d8`): quando a busca descarta a favorita da regra de 
 - Herói de várias peças (Razzle): andar e viagem rápida valem o que a melhor peça ganha com eles (05/12, `d59f8d8`). Antes essa conta era pulada e valia a nota fixa, em que qualquer habilidade (4) ganhava da viagem rápida (3,5): a Razzle trocava de lugar com um aliado dentro da base em vez de sair.
 - Pergunta de sim/não: "sim" vale 1 e "não" vale 0 (05/12). A regra de bolso já respondia "sim" pela ordem da lista, mas a busca desempatava no ruído e o NebKher jogou a Diabolical Laughter sem rir, duas vezes. A risada agora nem é perguntada (abaixo); as perguntas de sim/não que sobram são todas de cartas finais (nível 8): Arien, Cutter, Garrus, Gydion, Min, Silverarrow, Swift, Tigerclaw, Wasp, Widget e Wuk. Em todas, "não" só deixa de fazer o bônus da carta.
 - Risada do NebKher automática no motor (05/12, `goa2/engine/steps/effects.py`, `LaughStep`): quem joga a Diabolical Laughter sempre ri. A carta diz "you may", mas recusar desperdiça a carta e rir não custa nada. Vale só neste ramo (servidor de teste e geração); o jogo principal ainda pergunta.
+- Na própria base, longe da luta, sair ganha de habilidade (05/12). A regra das 6 casas (com herói inimigo a até 6 casas, habilidade ganha de andar) fica, porque fora da zona de batalha o herói pode estar bloqueando a viagem rápida do inimigo. Mas não vale na própria base quando a luta não está numa zona vizinha a ela: a luta nunca chega à base, só à praia colada nela (você, 05/12). Custo ~0,2%.
 - Lacaio pesado imune nunca atrai os heróis, nem quando só um lacaio o protege (05/12). A exceção de 02/12 fazia o pesado atrair tanto quanto o protetor; como a posição mede a distância até o inimigo mais próximo, no round 6 da partida `8ea6a1597695` Mrak, NebKher e Trinkets ficaram os três colados no pesado vermelho e ninguém foi matar o lacaio que o protegia, então a onda nunca virava. O protetor, um lacaio comum, continua atraindo; quando ele cai, o pesado passa a atrair.
 - Habilidade que não muda nada vale o mesmo que ficar parado (05/12): se o texto da habilidade é só de efeitos automáticos, ela é testada numa cópia do jogo, passo a passo; se nenhum passo muda o jogo, não conta como habilidade (Crowd Control da Razzle com uma peça só). Habilidade que muda algo inútil (trocar com aliado na base) não é pega: isso já seria julgar estilo. Custo: ~5% do tempo da regra de bolso.
 - Viagem rápida: qualquer destino vale mais que pular. Renasce sempre que pode (29/11).
@@ -842,6 +844,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 05/12 | Os outros 14 heróis entram ainda no degrau 1, quando eu achar que vale (depois de o degrau 1 passar com os 18): antes, partidas de bot só com os heróis novos para achar travamentos; depois, conferência da imitação herói por herói. Você pode jogar algumas partidas só com heróis novos para testar. |
 | 05/12 | Geração parada (PC e Mac) até corrigir os heróis novos. NebKher ri sem ser perguntado. |
 | 05/12 | Lacaio pesado imune não atrai nem a uma morte de abrir (revê a exceção pedida em 02/12): os bots ficavam no pesado e não levavam a onda. |
+| 05/12 | Regra das 6 casas fica (fora da zona de batalha pode ser bloqueio de viagem rápida, como a Silverarrow na praia do adversário); exceção: na própria base, com a luta longe (não na praia colada), sair ganha de habilidade. |
 
 ## Para quando tivermos um modelo sólido
 

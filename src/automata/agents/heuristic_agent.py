@@ -29,7 +29,7 @@ from goa2.domain.models import ActionType, CardTier, StatType, TeamColor
 from goa2.domain.models.card import Card
 from goa2.domain.models.unit import Hero, Minion, is_hero_unit
 from goa2.domain.state import GameState
-from goa2.domain.types import HeroID, UnitID
+from goa2.domain.types import BoardEntityID, HeroID, UnitID
 from goa2.engine.filters_hex import FastTravelDestinationFilter
 from goa2.engine.phases import initiative_is_reversed
 from goa2.engine.rules import (
@@ -74,14 +74,21 @@ _LIVE_OPENING_CARD_IDS = frozenset(
     {"prepare_spells", "inscribe_the_runes", "equilibrium", "trailblazer"}
 )
 _LIVE_OPENING_BONUS = 1.5
-# The cards that bring a hero's pieces in: Widget's Pyro (Dragon Bond, within
-# its radius) and Mortimer's zombies (Awaken!, beside him or on spawn points in
-# radius). Without them their other skills do nothing (game 4aa7a270ccab: 8
-# Pyro skills played for the move alone). Not opening cards: far from the
-# fight they are useless (Jonathan, 05/12), so the push holds while none of
-# those pieces is in a battle zone and the card can put one there.
-_PYRO_CARD_ID = "dragon_bond"
-_ZOMBIE_CARD_ID = "awaken"
+# The cards that bring a hero's pieces in, the piece, and where it can go:
+# "radius" (any space in the card's radius), "adjacent" (beside the hero) or
+# "adjacent_or_spawn" (beside him, or a spawn point in radius). Without the
+# pieces the hero's other skills do nothing (game 4aa7a270ccab: Widget played
+# 8 Pyro skills for the move alone). Not opening cards: far from the fight the
+# pieces are useless (Jonathan, 05/12), so the push holds while none of them
+# is in a battle zone and the card can put one there. Trinkets' gold Rapid
+# Redeployment also places the Turret, but it is a gold card with a kill mode.
+_PIECE_CARDS: dict[str, tuple[str, str]] = {
+    "dragon_bond": ("pyro", "radius"),  # Widget
+    "awaken": ("zombie", "adjacent_or_spawn"),  # Mortimer
+    "mystic_saplings": ("tree", "radius"),  # Wuk
+    "salvage_parts": ("turret", "adjacent"),  # Trinkets
+}
+_TURRET_ID = BoardEntityID("trinkets_turret")
 # The engine's clear action (goa2 engine/steps/cards.py); a count follows it.
 _CLEAR_PROMPT = "Select tokens to clear."
 # Fast travel usually beats walking (Jonathan, 29/11/2026), unless walking
@@ -329,7 +336,7 @@ class HeuristicAgent:
         hint = 0.0
         if state.round == 1 and card.id in _LIVE_OPENING_CARD_IDS:
             hint += _LIVE_OPENING_BONUS
-        if card.id in (_PYRO_CARD_ID, _ZOMBIE_CARD_ID) and _pieces_wanted(state, card, positions):
+        if card.id in _PIECE_CARDS and _pieces_wanted(state, card, positions):
             hint += _LIVE_OPENING_BONUS
         if not self._engaged(state, hero, positions):
             if ActionType.MOVEMENT in actions:
@@ -1717,24 +1724,29 @@ def _in_discard(state: GameState, player_id: str, card_id: str) -> bool:
 
 
 def _pieces_wanted(state: GameState, card: Card, positions: list[Any]) -> bool:
-    """None of the card's pieces (Pyro, zombies) is in a battle zone and the
-    card can place one there (ponytail: base radius, item bonuses ignored)."""
+    """None of the card's pieces is in a battle zone and the card can place
+    one there (ponytail: base radius, item bonuses ignored)."""
     from goa2.domain.models.enums import TokenType
 
-    kind = TokenType.ZOMBIE if card.id == _ZOMBIE_CARD_ID else TokenType.PYRO
+    piece, reach = _PIECE_CARDS[card.id]
+    if piece == "turret":
+        placed = [state.entity_locations.get(_TURRET_ID)]
+    else:
+        placed = [
+            state.entity_locations.get(t.id) for t in state.token_pool.get(TokenType(piece), [])
+        ]
     fights = [z for zid in set(state.battle_zones.values()) if (z := state.board.zones.get(zid))]
-    for token in state.token_pool.get(kind, []):
-        where = state.entity_locations.get(token.id)
-        if where is not None and any(where in zone.hexes for zone in fights):
-            return False
+    if any(where is not None and where in zone.hexes for where in placed for zone in fights):
+        return False
     topology = get_topology_service()
     radius = card.radius_value or 0
     for zone in fights:
-        if kind == TokenType.ZOMBIE:  # beside Mortimer, or a spawn point in radius
-            spots = [(h, 1) for h in zone.hexes]
-            spots += [(sp.location, radius) for sp in zone.spawn_points]
-        else:
+        if reach == "radius":
             spots = [(h, radius) for h in zone.hexes]
+        else:
+            spots = [(h, 1) for h in zone.hexes]
+            if reach == "adjacent_or_spawn":
+                spots += [(sp.location, radius) for sp in zone.spawn_points]
         if any(topology.distance(p, h, state) <= r for h, r in spots for p in positions):
             return True
     return False

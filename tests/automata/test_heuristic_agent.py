@@ -1108,3 +1108,37 @@ def test_mortimer_wants_zombies_in_the_fight() -> None:
     assert bonus() > 0.0  # a zombie far from the fight does not count
     state.place_entity(str(zombies[1].id), mid[1])
     assert bonus() == 0.0  # one in the fight already
+
+
+def test_wuk_and_trinkets_want_their_pieces_in_the_fight() -> None:
+    """05/12 (Jonathan): Wuk's trees and Trinkets' Turret work like Widget's
+    Pyro and Mortimer's zombies."""
+    from goa2.domain.models.enums import TokenType
+
+    state = GameSetup.create_game(
+        DEFAULT_MAP, ["Wuk", "Trinkets"], ["Min"], game_type="LONG", seed=1
+    )
+    agent = HeuristicAgent(seed=0, live_hints=True)
+    state.battle_zones = {lane: "Mid" for lane in state.battle_zones}
+    mid = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+    for name, card_id in (("wuk", "mystic_saplings"), ("trinkets", "salvage_parts")):
+        hero = state.get_hero(HeroID(f"hero_{name}"))
+        assert hero is not None
+        card = next(c for c in hero.deck if c.id == card_id)
+
+        def bonus(hero: object = hero, card: object = card, name: str = name) -> float:
+            here = state.get_positions(f"hero_{name}")
+            return agent._live_card_hint(state, hero, card, here, {ActionType.SKILL})
+
+        assert bonus() == 0.0, name  # at home, the fight in Mid
+        state.place_entity(f"hero_{name}", mid[0] if name == "wuk" else mid[5])
+        assert bonus() > 0.0, name  # in the fight without the pieces
+
+    tree = state.token_pool[TokenType.TREE][0]
+    state.place_entity(str(tree.id), mid[1])
+    hero = state.get_hero(HeroID("hero_wuk"))
+    assert hero is not None
+    saplings = next(c for c in hero.deck if c.id == "mystic_saplings")
+    assert (
+        agent._live_card_hint(state, hero, saplings, state.get_positions("hero_wuk"), set()) == 0.0
+    )

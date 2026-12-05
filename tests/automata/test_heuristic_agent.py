@@ -723,8 +723,9 @@ def test_an_enemy_hero_and_an_enemy_minion_are_equal_targets() -> None:
 
 
 def test_an_immune_heavy_is_not_an_enemy_to_close_in_on() -> None:
-    """Live 02/12: bots kept ending moves next to an immune heavy minion. Still
-    worth closing in once a single kill would open it up (Jonathan's point)."""
+    """Live 02/12: bots kept ending moves next to an immune heavy minion. Not even
+    one kill from open (05/12: three bots stood at it, nobody hit the supporter);
+    the last supporter pulls instead."""
     from goa2.domain.models import Minion, MinionType
 
     state = GameSetup.create_game(DEFAULT_MAP, ["Wasp"], ["Arien"], game_type="LONG", seed=1)
@@ -740,7 +741,9 @@ def test_an_immune_heavy_is_not_an_enemy_to_close_in_on() -> None:
 
     for minion in others[1:]:
         state.remove_entity(minion.id)
-    assert heavy_hex in agent._enemy_positions(state, TeamColor.RED)  # one kill from open
+    enemies = agent._enemy_positions(state, TeamColor.RED)
+    assert heavy_hex not in enemies  # one kill from open: still immune
+    assert state.get_position(str(others[0].id)) in enemies  # its supporter pulls
 
     state.remove_entity(others[0].id)
     assert heavy_hex in agent._enemy_positions(state, TeamColor.RED)  # alone: fair game

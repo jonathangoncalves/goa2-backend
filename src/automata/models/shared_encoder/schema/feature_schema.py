@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -754,15 +754,12 @@ def _vectorize_graph(
             # field is a ref, an index or empty, so there is nothing to
             # validate (docs/ia, Velocidade).
             relationships.append(
-                VectorizedRelationship.model_construct(
-                    source_ref=edge.source_ref,
-                    target_ref=edge.target_ref,
-                    source_index=index_by_ref[edge.source_ref],
-                    target_index=index_by_ref[edge.target_ref],
-                    kind=edge.kind,
-                    numeric=(),
-                    numeric_valid=(),
-                    categorical=(),
+                _bare_relationship(
+                    edge.source_ref,
+                    edge.target_ref,
+                    index_by_ref[edge.source_ref],
+                    index_by_ref[edge.target_ref],
+                    edge.kind,
                 )
             )
             continue
@@ -782,6 +779,25 @@ def _vectorize_graph(
             )
         )
     return tuple(tokens), tuple(relationships)
+
+
+@lru_cache(maxsize=1 << 16)
+def _bare_relationship(
+    source_ref: str, target_ref: str, source_index: int, target_index: int, kind: str
+) -> VectorizedRelationship:
+    """A featureless edge's vector, shared: the board's ~3.600 edges repeat in
+    every observation of a map, and building them was ~10% of a recorded game
+    (06/12). The record is frozen, so sharing it is safe."""
+    return VectorizedRelationship.model_construct(
+        source_ref=source_ref,
+        target_ref=target_ref,
+        source_index=source_index,
+        target_index=target_index,
+        kind=kind,
+        numeric=(),
+        numeric_valid=(),
+        categorical=(),
+    )
 
 
 def _featureless(record_schema: RecordFeatureSchema) -> bool:

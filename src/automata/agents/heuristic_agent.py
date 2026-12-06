@@ -156,6 +156,9 @@ class HeuristicAgent:
         self._try_options = try_options
         self._trials_memo: tuple[Any, ...] | None = None
         self._try_upgrades = try_upgrades
+        # (hero id, {card id: lives ahead}) of the latest upgrade tried on a
+        # copy, read by the training recorder; None after a drawn one.
+        self.upgrade_scores: tuple[str, dict[str, float]] | None = None
         # (request, state, {card id: rehearsed defense blocks?}).
         self._defense_memo: tuple[Any, ...] | None = None
         # (request, state, hero id, threats) for the exposure penalty.
@@ -1389,8 +1392,10 @@ class HeuristicAgent:
                 if not choices:
                     continue
                 hero = state.get_hero(HeroID(hid))
+                self.upgrade_scores = None
                 if self._try_upgrades and len(choices) > 1 and hero is not None and hero.team:
                     scores = {c: _upgrade_trial(self, state, request, hero, c) for c in choices}
+                    self.upgrade_scores = (hid, scores)
                     best = max(scores.values())
                     choices = [c for c in choices if scores[c] == best]
                 return {"hero_id": hid, "card_id": self._rng.choice(choices)}

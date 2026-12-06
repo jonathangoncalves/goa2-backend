@@ -24,7 +24,7 @@ def _kind(name: str) -> int:
     return [r.kind for r in TensorFeatureSchema.current().candidates].index(name)
 
 
-def test_a_heuristic_game_records_one_hot_picks_moves_and_aux_targets(tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_a_heuristic_game_records_picks_tried_upgrades_moves_and_aux_targets(tmp_path) -> None:  # type: ignore[no-untyped-def]
     register_all_effects()
     game = NativeGenerationGame(
         world_seed=7,
@@ -49,11 +49,27 @@ def test_a_heuristic_game_records_one_hot_picks_moves_and_aux_targets(tmp_path) 
     assert len(meta["moves"]) >= meta["policy_rows"]
 
     with np.load(directory / "policy-00000.npz") as chunk:
-        targets = chunk["policy_targets"]
         mask = chunk["c/mask"]
-    assert np.allclose(targets.sum(axis=1), 1.0)
-    assert set(np.unique(targets)) <= {0.0, 1.0}  # the heuristic's own pick, one-hot
     assert (mask.sum(axis=1) >= 2).all()  # forced moves are not recorded
+    rows = [
+        row
+        for path in sorted(directory.glob("policy-*.npz"))
+        for row in np.load(path)["policy_targets"]
+    ]
+    assert all(np.isclose(row.sum(), 1.0) for row in rows)
+    # The heuristic's own pick, one-hot, except upgrades (05/12): every choice
+    # is strategy, so each upgrade is a row whose target is the trial's scores,
+    # kept on its move for re-targeting.
+    upgrades = [m for m in meta["moves"] if m[:1] == ["INPUT"] and m[2] == "UPGRADE_PHASE"]
+    tried = [m for m in upgrades if len(m) == 5]
+    assert tried, "no upgrade was tried and recorded"
+    soft = [row for row in rows if not np.isin(row, (0.0, 1.0)).all()]
+    assert len(soft) == len(tried)
+    for move, row in zip(tried, soft, strict=True):
+        scores = move[4]
+        best = [i for i, q in enumerate(scores) if q == max(scores)]
+        assert row[: len(scores)].argmax() in best  # the trial's favourite leads
+        assert move[3]["card_id"]  # the answer the engine took
 
     # Schema v4: the numbers sent with a request and with each option arrive.
     from automata.models.shared_encoder.schema import TensorFeatureSchema

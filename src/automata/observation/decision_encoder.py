@@ -32,7 +32,14 @@ from .graph.encoder import encode_snapshot
 from .projector import project_snapshot
 
 _CARD = frozenset(
-    {InputRequestType.DEFENSE_CARD, InputRequestType.UPGRADE_CHOICE, InputRequestType.SELECT_CARD}
+    {
+        InputRequestType.DEFENSE_CARD,
+        InputRequestType.UPGRADE_CHOICE,
+        InputRequestType.SELECT_CARD,
+        # One hero's upgrade (automata.decision.upgrade_request): the offered
+        # tier II/III cards are in that hero's own deck, so on the graph.
+        InputRequestType.UPGRADE_PHASE,
+    }
 )
 _UNIT = frozenset(
     {
@@ -303,7 +310,9 @@ def encode_decision(
         request = decision.request
         if request is None:
             raise ValueError("INPUT decision requires a request")
-        if request.request_type in _UNSUPPORTED:
+        if request.request_type in _UNSUPPORTED and not (
+            request.request_type == InputRequestType.UPGRADE_PHASE and request.options
+        ):
             raise ValueError(
                 f"unsupported non-branchable input request: {request.request_type.value}"
             )

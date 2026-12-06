@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from goa2.domain.input import InputRequest, InputRequestType
+from goa2.domain.input import InputOption, InputRequest, InputRequestType
 from goa2.domain.models import ActionType
 from goa2.domain.models.unit import Hero
 from goa2.domain.state import GameState
@@ -74,6 +74,27 @@ _INPUT_SEMANTIC_ROLES: dict[InputRequestType, DecisionSemanticRole] = {
 
 if set(_INPUT_SEMANTIC_ROLES) != set(InputRequestType):
     raise RuntimeError("InputRequestType semantic-role mapping is incomplete")
+
+
+def upgrade_request(request: InputRequest, hero_id: str) -> InputRequest:
+    """One hero's share of the simultaneous UPGRADE_PHASE request, as an
+    ordinary card choice: every card of every pair offered to ``hero_id``, in
+    the engine's order, keyed by the card id (no ``raw``: the key is the id).
+    The engine still wants ``{"hero_id": ..., "card_id": ...}`` as the answer.
+    Every choice is strategy, the upgrade too (Jonathan, 05/12)."""
+    info = request.context.get("players", {}).get(hero_id) or {}
+    cards = [
+        card_id
+        for group in info.get("options") or []
+        for card_id in (group.get("pair") or [d["id"] for d in group.get("card_details", [])])
+    ]
+    return request.model_copy(
+        update={
+            "player_id": hero_id,
+            "options": [InputOption(id=str(card_id), text=str(card_id)) for card_id in cards],
+            "can_skip": False,  # a level always upgrades a card
+        }
+    )
 
 
 @dataclass

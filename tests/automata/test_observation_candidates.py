@@ -467,3 +467,59 @@ def test_compositions_preserve_per_kind_token_edge_and_candidate_fields() -> Non
         assert shared_kinds
         for kind in shared_kinds:
             assert len({signature[kind] for signature in signatures}) == 1
+
+
+def test_one_heros_upgrade_is_a_card_choice_over_its_own_deck() -> None:
+    """Every choice is strategy (Jonathan, 05/12): the upgrade too. One hero's
+    share of the simultaneous request becomes a card choice whose options are
+    the offered tier II/III cards, which sit in that hero's deck on the graph;
+    the raw broadcast (above) stays unsupported."""
+    from automata.agents.heuristic_agent import HeuristicAgent
+    from automata.decision import upgrade_request
+    from automata.harness.game_runner import run_game
+    from automata.runtime.effects import register_all_effects
+    from goa2.engine.probe import clone_state
+
+    register_all_effects()
+    seen: list[tuple[Any, InputRequest]] = []
+
+    class FirstUpgrade:
+        def record_decision(self, state, decision) -> None:  # type: ignore[no-untyped-def]
+            request = getattr(decision, "request", None)
+            if not seen and request is not None and request.request_type.value == "UPGRADE_PHASE":
+                seen.append((clone_state(state), request))
+
+        def record_outcome(self, **_: object) -> None:
+            pass
+
+    ids = ["hero_brogan", "hero_wasp", "hero_arien", "hero_garrus"]
+    agents = {hero: HeuristicAgent(seed=i) for i, hero in enumerate(ids)}
+    run_game(
+        ["Brogan", "Wasp"],
+        ["Arien", "Garrus"],
+        agents,
+        game_type="LONG",
+        seed=3,
+        max_rounds=3,
+        decision_observer=FirstUpgrade(),
+    )
+    assert seen, "no upgrade in three rounds"
+    state, broadcast = seen[0]
+    hero_id = next(h for h, info in broadcast.context["players"].items() if info.get("options"))
+    request = upgrade_request(broadcast, hero_id)
+    offered = [c for g in broadcast.context["players"][hero_id]["options"] for c in g["pair"]]
+    assert [o.id for o in request.options] == offered and not request.can_skip
+
+    decision = Decision("INPUT", request=request)
+    keys = legal_keys(decision)
+    assert keys == offered
+    hero = state.get_hero(HeroID(hero_id))
+    assert hero is not None and hero.team is not None
+    observation = import_module("automata.observation").encode_decision(
+        state, decision, keys, decision_owner_hero_id=hero_id, perspective_team=hero.team.value
+    )
+    candidates = json.loads(canonical_json_bytes(observation))["candidates"]
+    assert [c["candidate_id"]["kind"] for c in candidates] == ["CARD"] * len(offered)
+    assert [c["target_ref"] for c in candidates] == [
+        f"card:{hero_id}:deck:{card_id}" for card_id in offered
+    ]

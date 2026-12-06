@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from automata.agents.contracts import PlanningKind
 from automata.agents.heuristic_agent import HeuristicAgent
 from automata.agents.ismcts_agent import ISMCTSAgent
-from automata.decision import DecisionDescriptor
+from automata.decision import DecisionDescriptor, upgrade_request
 from automata.harness.game_runner import RunResult, run_game
 from automata.models.shared_encoder.gen1_runtime import Gen1SharedEncoderRuntime
 from automata.observation import encode_decision
@@ -35,7 +35,11 @@ from automata.search.ismcts.strategy import (
 from automata.search.learned import LearnedSearchPolicy, LearnedStableValueEvaluator
 from automata.search.node import Key, action_key
 from automata.search.root import RootTarget
-from automata.training.move_value_teacher import MoveValueTeacher, MoveValueTeacherSpec
+from automata.training.move_value_teacher import (
+    MoveValueTeacher,
+    MoveValueTeacherSpec,
+    move_value_target,
+)
 from automata.training.native_dataset import NativeGameIdentity, native_game_id
 from automata.training.native_gen1 import (
     current_gen1_artifact_scope,
@@ -60,6 +64,9 @@ from goa2.engine.phases import planning_open_for_second_card
 
 # Requests the encoder cannot branch on (automata.observation.decision_encoder).
 _NOT_BRANCHABLE = frozenset({InputRequestType.NONE, InputRequestType.UPGRADE_PHASE})
+# Lives a tried upgrade came out ahead are whole numbers: at 5 the target is
+# the trial's own pick (ties shared), with a trace of the rest (05/12).
+_UPGRADE_TARGET_BETA = 5.0
 
 NativeGenerationSeedPurpose = Literal["bootstrap", "training", "validation"]
 NativeTeacherKind = Literal["HEURISTIC_BOOTSTRAP", "GEN1_PARENT"]
@@ -820,8 +827,9 @@ class _HeuristicChoiceRecorder:
     any search. A decision observer of ``run_game``; it reports before the npz
     recorder publishes."""
 
-    def __init__(self, recorder: NpzGameRecorder) -> None:
+    def __init__(self, recorder: NpzGameRecorder, agents: Mapping[str, Any] | None = None) -> None:
         self._recorder = recorder
+        self._agents = dict(agents or {})
         self._moves: list[list[Any]] = []
 
     def record_decision(self, state: GameState, decision: BotDecision) -> None:
@@ -846,6 +854,9 @@ class _HeuristicChoiceRecorder:
             self._moves.append(
                 ["INPUT", str(hero.id), request.request_type.value, decision.selection]
             )
+            if request.request_type is InputRequestType.UPGRADE_PHASE:
+                self._record_upgrade(state, decision, request)
+                return
             if not request.options or request.request_type in _NOT_BRANCHABLE:
                 return
             chosen = action_key(decision.selection)
@@ -864,6 +875,43 @@ class _HeuristicChoiceRecorder:
         )
         self._recorder.record_policy_probabilities(
             observation, [1.0 if key == chosen else 0.0 for key in legal]
+        )
+
+    def _record_upgrade(self, state: GameState, decision: BotDecision, request: Any) -> None:
+        """One hero's upgrade as a policy row whose target is the trial's scores
+        (``move_value_target`` at ``_UPGRADE_TARGET_BETA``; the raw scores go on
+        the move, to re-target without replaying). The viewer is the upgraded
+        hero, not the bot that answered: a bot may answer for a teammate or an
+        opponent, and its own view would show the wrong deck. A drawn upgrade
+        (no trial) is not recorded: a draw is no preference to learn."""
+        agent = self._agents.get(str(decision.hero_id))
+        scored = getattr(agent, "upgrade_scores", None)
+        selection = decision.selection
+        if not isinstance(selection, dict) or scored is None:
+            return
+        hero_id, scores = scored
+        if selection.get("hero_id") != hero_id:
+            return
+        hero = state.get_hero(HeroID(hero_id))
+        if hero is None or hero.team is None:
+            return
+        descriptor = DecisionDescriptor("INPUT", request=upgrade_request(request, hero_id))
+        legal = legal_keys(descriptor)
+        if len(legal) < 2:
+            return
+        if {str(key) for key in legal} != set(scores) or selection.get("card_id") not in scores:
+            raise ValueError(f"upgrade trial scored {sorted(scores)}, the engine offers {legal!r}")
+        q = [float(scores[str(key)]) for key in legal]
+        self._moves[-1].append(q)
+        observation = encode_decision(
+            state,
+            descriptor,
+            legal,
+            decision_owner_hero_id=hero_id,
+            perspective_team=hero.team.value,
+        )
+        self._recorder.record_policy_probabilities(
+            observation, list(move_value_target(q, _UPGRADE_TARGET_BETA))
         )
 
     def record_outcome(self, *, winner_side: Any, rounds: int, reason: str) -> None:
@@ -887,7 +935,12 @@ def generate_heuristic_npz_game(
     validated_game = _strict_game(game)
     map_path = Path(__file__).resolve().parents[2] / "goa2" / "data" / "maps"
     map_path = map_path / f"{validated_game.map_id}.json"
-    generator = {"agent": "heuristic", "live_hints": True, "max_rounds": max_rounds}
+    generator = {
+        "agent": "heuristic",
+        "live_hints": True,
+        "try_upgrades": True,
+        "max_rounds": max_rounds,
+    }
     fields_: dict[str, Any] = {
         "world_seed": validated_game.world_seed,
         "map_id": validated_game.map_id,
@@ -910,7 +963,10 @@ def generate_heuristic_npz_game(
         *_hero_ids(validated_game.blue_composition),
     ]
     agents = {
-        hero_id: HeuristicAgent(seed=validated_game.world_seed * 16 + index, live_hints=True)
+        # Upgrades chosen as the live bot does, by trying the next round (05/12).
+        hero_id: HeuristicAgent(
+            seed=validated_game.world_seed * 16 + index, live_hints=True, try_upgrades=True
+        )
         for index, hero_id in enumerate(heroes)
     }
     try:
@@ -922,7 +978,7 @@ def generate_heuristic_npz_game(
             game_type=validated_game.game_type,
             seed=validated_game.world_seed,
             max_rounds=max_rounds,
-            decision_observer=_HeuristicChoiceRecorder(recorder),
+            decision_observer=_HeuristicChoiceRecorder(recorder, agents),
             boundary_observer=recorder,
         )
     except BaseException:

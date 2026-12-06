@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v104 · 06/12** — Quinta rede (h3-a, 32 heróis, 3.066 partidas): imitação 76,6% (igual à h2-a, com a carta melhor), quem ganha 70,3%, upgrade quase no acaso ainda; arena dela contra o bot de referência rodando; carregamento antecipado no treino tentado e desfeito (→ Treinos e resultados, Treino na placa de vídeo).
 - **v103 · 06/12** — Por que o NebKher é o mais fraco: termina colado no inimigo e morre no turno seguinte; corrigidas a cor sempre azul e a ilusão sorteada do Phantasmal (fora da h3); três mudanças para você decidir (→ Força dos heróis).
 - **v102 · 06/12** — Degrau 2 com o upgrade: o bot de busca escolhe por ensaio e grava a lição, como no degrau 1; h3 gerando nas duas máquinas, sem falhas desde a correção da Razzle; montagem do grafo −4,5% (→ Formato de gravação, Gravar custa mais que jogar).
 - **v101 · 06/12** — Sua escolha A: habilidade cuja condição depende de heróis inimigos conta como aberta (Dodger 38,6% → 43,8%, Whisper 51,5% → 55,0%); próxima geração, h3, com os 32 heróis (→ A regra de bolso hoje, As gerações).
@@ -508,6 +509,18 @@ A defesa foi ao teto: era mesmo falta do valor do ataque. A escolha de carta cai
 | Total | 76,8% | **84,2%** | ~79% |
 
 A escolha de carta voltou a 72% (a mesma da h1-b): a queda da h2-a era treino curto. Com isso a rede imita a regra de bolso perto do teto em todos os tipos grandes, e o degrau 1 está aprovado. As partidas da tabela cega (g0 a g7 no PC, mac-g6 e mac-g7 no Mac, ~34 GB) foram apagadas, como combinado; depois, com o seu ok, também as da h1 (tabela v3, ~25 GB), que o treino recusa pelo carimbo da tabela e não valia regravar. Os modelos ficaram.
+
+**Quinta rede (`h3-a-model`, 06/12 6h43, tabela v5, os 32 heróis, upgrade como lição):** 3.066 partidas da h3 (2.759 de treino, 307 separadas), 8.000 passos, a mesma receita da h2-a (que teve 4.606 partidas de 18 heróis). Quem ganha: 70,3% (h2-a 74,6%, h2-b 75,6%): mais heróis e menos partidas. Digest `605e4bb3…`.
+
+| Tipo | h2-a | h2-b | **h3-a** |
+|---|---|---|---|
+| Escolher a ação da carta | 95,2% | 98,3% | **97,3%** |
+| Escolher a carta (planejamento) | 53,3% | 72,4% | **66,8%** |
+| Escolher casa | 81,5% | 85,0% | **77,6%** |
+| Carta ou passar (defesa) | 96,2% | 96,2% | **90,7%** |
+| Total | 76,8% | 84,2% | **76,6%** |
+
+Com quase o dobro de heróis e dois terços das partidas, a h3-a fica no nível da h2-a, com a carta bem melhor (66,8% contra 53,3%). **Upgrade:** a conferência comum dá 30,9%, mas ela só conta acerto se a rede pegar a primeira das empatadas; contando qualquer uma das melhores, e só nos upgrades em que as opções diferem (4.285), a rede acerta 47,0% contra 42,5% do acaso. Quase nada ainda: o gabarito vem de uma rodada jogada por opção, ruidoso, e 37% dos upgrades empatam inteiros. Próximo: h3-b com 16.000 partidas.
 
 **Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 

@@ -51,7 +51,10 @@ def encode_stable_value(
         }
     )
     graph = encode_snapshot(snapshot)
-    return StableValueObservation(
+    # The graph was checked as it was built and the kind is the detected
+    # boundary's enum: validating the wrapper walked the whole graph again,
+    # ~2 ms a position (06/12).
+    return StableValueObservation.model_construct(
         schema_version=1,
         state=graph,
         boundary_kind=boundary.kind.value,

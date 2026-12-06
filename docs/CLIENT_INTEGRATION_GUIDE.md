@@ -1170,10 +1170,10 @@ player's "commit second card / done" UI, not opponents'.
 show prepared spells as complete card objects in their owner's view and in
 offline `reveal_all` views. Opponents and spectators receive only
 `{ "count": N }`, so prepared identities never leak through the view. Heroes
-without spells return `null`. One intended exception: when another hero copies
-*Find Familiar*, its `SELECT_CARD` request lists the prepared spells to that
-chooser by id and name (house ruling of 06/12); those options carry
-`metadata.revealed_to_chooser = true`.
+without spells return `null`. One intended exception: when another hero copies a
+Gydion card that casts or removes prepared spells (e.g. *Find Familiar*), its
+`SELECT_CARD` request lists the prepared spells to that chooser by id and name
+(house ruling of 06/12); those options carry `metadata.revealed_to_chooser = true`.
 
 **`cast_spells`** (array) — spells currently outside the spellbook. They are
 faceup public information and contain complete card objects in every player

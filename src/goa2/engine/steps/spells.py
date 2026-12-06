@@ -27,6 +27,16 @@ def _spell_does_more(request: InputRequest) -> bool:
     return any(option.id not in ("HOLD", "CLEAR") for option in request.options)
 
 
+def _revealed_spell_options(eligible: Sequence[SpellCard]) -> list[InputOption]:
+    """The chooser sees the prepared spells even when they are not theirs
+    (NebKher copying a Gydion card that casts or removes them): house ruling of
+    06/12, "option A". The flag tells consumers the reveal is intended."""
+    return [
+        InputOption(id=spell.id, text=spell.name, metadata={"revealed_to_chooser": True})
+        for spell in eligible
+    ]
+
+
 class CastSpellStep(GameStep):
     """Spend one currently prepared allowed spell, then perform its action."""
 
@@ -53,7 +63,7 @@ class CastSpellStep(GameStep):
                 request_type=InputRequestType.SELECT_CARD,
                 player_id=caster_id,
                 prompt="Choose a prepared spell to cast",
-                options=[InputOption(id=spell.id, text=spell.name) for spell in eligible],
+                options=_revealed_spell_options(eligible),
             ),
         )
 
@@ -268,15 +278,7 @@ class RemovePreparedSpellsStep(GameStep):
                     "Find Familiar: remove up to three other prepared spells "
                     f"({len(self.removed_spell_ids)}/{self.max_removals})"
                 ),
-                # The chooser sees the prepared spells even when they are not
-                # theirs (NebKher copying Find Familiar): house ruling of 06/12,
-                # "option A". The flag tells consumers the reveal is intended.
-                options=[
-                    InputOption(
-                        id=spell.id, text=spell.name, metadata={"revealed_to_chooser": True}
-                    )
-                    for spell in eligible
-                ],
+                options=_revealed_spell_options(eligible),
                 can_skip=True,
             ),
         )

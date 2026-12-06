@@ -132,3 +132,16 @@ def test_prepared_spells_offered_to_another_chooser_are_marked_revealed() -> Non
     request = process_stack(state).input_request
     assert request is not None
     assert all(o.metadata.get("revealed_to_chooser") is True for o in request.options)
+
+
+def test_prepared_spells_offered_to_cast_by_another_hero_are_marked_revealed() -> None:
+    """Same ruling for casting: NebKher copying a Gydion card that casts a
+    prepared spell chooses among Gydion's prepared spells (seed 130871)."""
+    from goa2.engine.steps import CastSpellStep
+
+    _, gydion = _state()
+    spells = [s for s in gydion.spells if s.id in ("shield", "magic_missile")]
+    request = CastSpellStep._request("hero_caster", spells).input_request
+    assert request is not None and request.player_id == "hero_caster"
+    assert [o.id for o in request.options] == [s.id for s in spells]
+    assert all(o.metadata.get("revealed_to_chooser") is True for o in request.options)

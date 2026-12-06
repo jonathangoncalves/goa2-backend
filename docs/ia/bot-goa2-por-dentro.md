@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v106 · 06/12** — Decisões suas: Find Familiar copiada mostra as magias a quem copia (opção A, partidas não são mais puladas); onde parar fica para o aprendizado (→ Decisões do Jonathan).
 - **v105 · 06/12** — Arena da h3-a: 27 de 60 (45%), no nível do bot de referência; h3-b treina com 12.000 partidas (→ Confrontos, Treinos e resultados).
 - **v104 · 06/12** — Quinta rede (h3-a, 32 heróis, 3.066 partidas): imitação 76,6% (igual à h2-a, com a carta melhor), quem ganha 70,3%, upgrade quase no acaso ainda; arena dela contra o bot de referência rodando; carregamento antecipado no treino tentado e desfeito (→ Treinos e resultados, Treino na placa de vídeo).
 - **v103 · 06/12** — Por que o NebKher é o mais fraco: termina colado no inimigo e morre no turno seguinte; corrigidas a cor sempre azul e a ilusão sorteada do Phantasmal (fora da h3); três mudanças para você decidir (→ Força dos heróis).
@@ -309,7 +310,7 @@ Investigação dos 9 extremos, refazendo 80 a 200 partidas de cada um (scripts e
 - Ilusões: 832 postas, só 11% usadas num turno seguinte; o ataque de longe do Phantasmal Sentry só estava disponível em 61 de 437 ataques.
 - Ataque das cartas dele em herói passa 14% (outros heróis, 35%); em lacaio, 100%.
 - **Corrigidos (`404676b`, fora da h3 em andamento):** a cor da Imbue Doubt e família era sempre BLUE (sem nota, a primeira da lista: 270 de 270), agora conta os inimigos que não mostraram aquela cor (jogadas viradas e descarte), empate sorteado; a ilusão do Phantasmal Warrior/Champion era sorteada (54 de 114 sem ataque), agora uma escolha de ficha que deixa o resto da carta sem nada a fazer vale menos (lida em cópias dos passos que esperam na pilha). Medido nas 1.200 partidas com ele da escala equilibrada, mesmas sementes: 36,8% → 38,1% (+1,3, dentro do acaso: 183 viraram para vitória, 168 para derrota). Certas, mas pequenas: o que mata o NebKher é terminar colado, que depende da mudança abaixo.
-- **Para decidir:** contar o perigo do turno seguinte quando a mão não segura o ataque comum dos inimigos (até −0,3 morte por partida para ele, mas muda todos os heróis) e, junto, tratar a troca com ilusão como movimento; pôr a ilusão perto de herói, não de lacaio; preferir lacaio quando o herói quase certamente bloqueia (empurrão fraco).
+- **Decidido (06/12):** onde parar fica para o aprendizado (degrau 2), não para a regra de bolso; não entra a regra do perigo do turno seguinte. Para decidir ainda: pôr a ilusão perto de herói, não de lacaio; preferir lacaio quando o herói quase certamente bloqueia (empurrão fraco).
 
 **Regra do Jonathan (04/12):** toda mudança no fluxo de geração é medida antes e depois, para não piorar sem decidir.
 
@@ -969,6 +970,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 05/12 | Regra das 6 casas fica (fora da zona de batalha pode ser bloqueio de viagem rápida, como a Silverarrow na praia do adversário); exceção: na própria base, com a luta longe (não na praia colada), sair ganha de habilidade. |
 | 05/12 | Modos de "escolha um" (e feitiço a lançar) avaliados pelo que fazem, como empurrão: 1 em 4 sorteado, para a rede ainda ver o valor de preparar. |
 | 05/12 | Sem "regra da praia": fora da própria base, continua a regra das 6 casas mesmo com a luta na própria praia (morrer para voltar e defender foi boa jogada). |
+| 06/12 | **Onde parar (perto ou longe do inimigo) fica para o aprendizado**, não para a regra de bolso: varia de herói para herói e é das partes mais difíceis do jogo. A proposta de contar o perigo do turno seguinte em todos os heróis foi descartada; a busca com a rede (degrau 2) aprende isso pelos resultados. |
 | 05/12 | **Toda escolha do jogo é estratégia**, até o draft: nenhuma escolha que um jogador faria fica fora do bot nem do aprendizado. Pode-se medir se ela pesa no que estamos fazendo, mas não ignorá-la. Fora hoje, a tratar: o upgrade (a busca não ramifica, a rede não aprende, a geração sorteia). Já ponderadas: a risada do NebKher fica automática (quem escolhe a habilidade ri; o sim/não é só sabor); o draft não entra no treino (não interfere nele; as partidas podem ajudar você no pick e ban). |
 
 ## Para quando tivermos um modelo sólido

@@ -9,7 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
-- **v98 · 05/12** — Decisão sua: toda escolha do jogo é estratégia, nenhuma fica de fora; listadas as três que hoje ficam (upgrade, risada do NebKher, draft).
+- **v98 · 05/12** — Decisão sua: toda escolha do jogo é estratégia, nenhuma fica de fora; a tratar, o upgrade (a risada do NebKher e o draft você já ponderou).
 - **v97 · 05/12** — As correções da varredura dos heróis: upgrade por ensaio, defesa com texto ensaiada, peça da Razzle, Combat Reflexes, habilidade com condição que falha, leitura adiante, passo do inimigo recusado, exposição; motor mais rápido nos ensaios.
 - **v96 · 05/12** — Força dos 32 heróis na varredura equilibrada e investigação dos 9 extremos: nenhum bug de motor; upgrade e leitura da defesa são os erros que mais pesam.
 - **v95 · 05/12** — Varredura equilibrada dos 32 heróis rodando (6.400 partidas de regra de bolso, 320 com a busca), parciais na página de acompanhamento, seção Heróis.
@@ -932,7 +932,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 05/12 | Regra das 6 casas fica (fora da zona de batalha pode ser bloqueio de viagem rápida, como a Silverarrow na praia do adversário); exceção: na própria base, com a luta longe (não na praia colada), sair ganha de habilidade. |
 | 05/12 | Modos de "escolha um" (e feitiço a lançar) avaliados pelo que fazem, como empurrão: 1 em 4 sorteado, para a rede ainda ver o valor de preparar. |
 | 05/12 | Sem "regra da praia": fora da própria base, continua a regra das 6 casas mesmo com a luta na própria praia (morrer para voltar e defender foi boa jogada). |
-| 05/12 | **Toda escolha do jogo é estratégia**, até o draft: nenhuma escolha que um jogador faria fica fora do bot nem do aprendizado. Pode-se medir se ela pesa no que estamos fazendo, mas não ignorá-la. Fora hoje, a tratar: o upgrade (a busca não ramifica, a rede não aprende, a geração sorteia), a risada do NebKher (automática no motor desde 05/12, também para quem joga) e o draft (heróis sorteados no treino). |
+| 05/12 | **Toda escolha do jogo é estratégia**, até o draft: nenhuma escolha que um jogador faria fica fora do bot nem do aprendizado. Pode-se medir se ela pesa no que estamos fazendo, mas não ignorá-la. Fora hoje, a tratar: o upgrade (a busca não ramifica, a rede não aprende, a geração sorteia). Já ponderadas: a risada do NebKher fica automática (quem escolhe a habilidade ri; o sim/não é só sabor); o draft não entra no treino (não interfere nele; as partidas podem ajudar você no pick e ban). |
 
 ## Para quando tivermos um modelo sólido
 

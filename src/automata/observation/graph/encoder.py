@@ -201,7 +201,13 @@ class _GraphBuilder:
                 key=lambda edge: edge.kind,
             )
         )
-        return LearnedObservation(
+        # Every token and edge was built valid one by one (token/edge above;
+        # the board edges come from a cache keyed by these very refs), so the
+        # graph check below is all that validating the whole again would add:
+        # that took ~25% of a photo (06/12). The vectorizer checks refs again.
+        if len(self.refs) != len(tokens):
+            raise ValueError("graph observation token refs must be unique")
+        return LearnedObservation.model_construct(
             schema_version=2,
             viewer=self.snapshot.viewer,
             decision_kind="SNAPSHOT",

@@ -18,6 +18,7 @@ import functools
 import json
 import random
 import time
+from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -254,6 +255,44 @@ def _prefetched(
         yield futures[index].result()
 
 
+def _step_batches(
+    pools: dict[str, tuple[list[_Chunk], int]],
+    queues: dict[str, list[_Chunk]],
+    rng: random.Random,
+    steps: int,
+) -> Iterator[list[_Chunk]]:
+    """The chunks of each step, drawn as always (the same rng order)."""
+    for _ in range(steps):
+        batch_chunks: list[_Chunk] = []
+        for name, (chunks, k) in pools.items():
+            if k and len(queues[name]) < k:
+                more = list(chunks)
+                rng.shuffle(more)
+                queues[name].extend(more)
+            batch_chunks += queues[name][:k]
+            queues[name] = queues[name][k:]
+        yield batch_chunks
+
+
+def _loaded_ahead(
+    batches: Iterator[list[_Chunk]],
+    winners: dict[Path, str],
+    pool: ThreadPoolExecutor,
+    ahead: int = 2,
+) -> Iterator[tuple[list[_Chunk], list[tuple[str, dict[str, np.ndarray], Any]]]]:
+    """Each step's chunks, loaded while the steps before it train: the GPU sat
+    waiting on loading, ~0.6 of ~1 s a step (06/12). Same chunks, same order."""
+    window: deque[tuple[list[_Chunk], list[Any]]] = deque()
+    for chunks in batches:
+        window.append((chunks, [pool.submit(_load, chunk, winners) for chunk in chunks]))
+        if len(window) > ahead:
+            done, futures = window.popleft()
+            yield done, [future.result() for future in futures]
+    while window:
+        done, futures = window.popleft()
+        yield done, [future.result() for future in futures]
+
+
 @torch.no_grad()
 def _evaluate(model, chunks, winners, device, schemas, pool, aux_head=None) -> dict[str, float]:
     model.eval()
@@ -437,16 +476,8 @@ def main() -> None:
     queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
     _POLICY["temper"] = args.policy_temper  # training targets only; held out stays as recorded
 
-    for step in range(1, args.steps + 1):
-        batch_chunks = []
-        for name, (chunks, k) in pools.items():
-            if k and len(queues[name]) < k:
-                more = list(chunks)
-                rng.shuffle(more)
-                queues[name].extend(more)
-            batch_chunks += queues[name][:k]
-            queues[name] = queues[name][k:]
-        loaded = list(_prefetched(batch_chunks, winners, pool))
+    batches = _loaded_ahead(_step_batches(pools, queues, rng, args.steps), winners, pool)
+    for step, (batch_chunks, loaded) in enumerate(batches, start=1):
         optimizer.zero_grad(set_to_none=True)
         for head in ("policy", "value"):
             group = [chunk for chunk in loaded if chunk[0] == head]

@@ -59,3 +59,39 @@ def test_next_round_changes_per_viewer_across_chunks(tmp_path: Path) -> None:
     np.testing.assert_allclose(raw[1], [0, -1, 0, 0, 0, 0, 1])
     # the last round has no next round to compare with
     assert np.isnan(first[2]).all() and np.isnan(second[0]).all()
+
+
+def test_chunks_loaded_ahead_are_the_same_chunks_in_the_same_order(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Loading the next steps while one trains (06/12) must not change what
+    each step trains on: the draw is the one the loop always made."""
+    import random
+    from concurrent.futures import ThreadPoolExecutor
+
+    import automata.scripts.train_gen1_npz as trainer
+
+    chunks = [("policy", f"p{i}") for i in range(7)] + [("value", f"v{i}") for i in range(5)]
+    pools = {
+        "policy": ([c for c in chunks if c[0] == "policy"], 3),
+        "value": ([c for c in chunks if c[0] == "value"], 2),
+    }
+
+    def inline(steps: int) -> list[list[tuple[str, str]]]:  # the loop's draw before 06/12
+        rng, queues, out = random.Random(7), {"policy": [], "value": []}, []
+        for _ in range(steps):
+            batch = []
+            for name, (pool, k) in pools.items():
+                if k and len(queues[name]) < k:
+                    more = list(pool)
+                    rng.shuffle(more)
+                    queues[name].extend(more)
+                batch += queues[name][:k]
+                queues[name] = queues[name][k:]
+            out.append(batch)
+        return out
+
+    monkeypatch.setattr(trainer, "_load", lambda chunk, winners: chunk)
+    batches = trainer._step_batches(pools, {"policy": [], "value": []}, random.Random(7), 9)
+    with ThreadPoolExecutor(4) as pool:
+        ahead = list(trainer._loaded_ahead(batches, {}, pool))
+    assert [chunks for chunks, _ in ahead] == inline(9)
+    assert all(loaded == chunks for chunks, loaded in ahead)

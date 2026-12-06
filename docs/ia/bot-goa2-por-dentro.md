@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v105 · 06/12** — Arena da h3-a: 27 de 60 (45%), no nível do bot de referência; h3-b treina com 12.000 partidas (→ Confrontos, Treinos e resultados).
 - **v104 · 06/12** — Quinta rede (h3-a, 32 heróis, 3.066 partidas): imitação 76,6% (igual à h2-a, com a carta melhor), quem ganha 70,3%, upgrade quase no acaso ainda; arena dela contra o bot de referência rodando; carregamento antecipado no treino tentado e desfeito (→ Treinos e resultados, Treino na placa de vídeo).
 - **v103 · 06/12** — Por que o NebKher é o mais fraco: termina colado no inimigo e morre no turno seguinte; corrigidas a cor sempre azul e a ilusão sorteada do Phantasmal (fora da h3); três mudanças para você decidir (→ Força dos heróis).
 - **v102 · 06/12** — Degrau 2 com o upgrade: o bot de busca escolhe por ensaio e grava a lição, como no degrau 1; h3 gerando nas duas máquinas, sem falhas desde a correção da Razzle; montagem do grafo −4,5% (→ Formato de gravação, Gravar custa mais que jogar).
@@ -520,7 +521,7 @@ A escolha de carta voltou a 72% (a mesma da h1-b): a queda da h2-a era treino cu
 | Carta ou passar (defesa) | 96,2% | 96,2% | **90,7%** |
 | Total | 76,8% | 84,2% | **76,6%** |
 
-Com quase o dobro de heróis e dois terços das partidas, a h3-a fica no nível da h2-a, com a carta bem melhor (66,8% contra 53,3%). **Upgrade:** a conferência comum dá 30,9%, mas ela só conta acerto se a rede pegar a primeira das empatadas; contando qualquer uma das melhores, e só nos upgrades em que as opções diferem (4.285), a rede acerta 47,0% contra 42,5% do acaso. Quase nada ainda: o gabarito vem de uma rodada jogada por opção, ruidoso, e 37% dos upgrades empatam inteiros. Próximo: h3-b com 16.000 partidas.
+Com quase o dobro de heróis e dois terços das partidas, a h3-a fica no nível da h2-a, com a carta bem melhor (66,8% contra 53,3%). **Upgrade:** a conferência comum dá 30,9%, mas ela só conta acerto se a rede pegar a primeira das empatadas; contando qualquer uma das melhores, e só nos upgrades em que as opções diferem (4.285), a rede acerta 47,0% contra 42,5% do acaso. Quase nada ainda: o gabarito vem de uma rodada jogada por opção, ruidoso, e 37% dos upgrades empatam inteiros. Na arena (busca do bot de referência com a h3-a julgando onde a simulação para, 5 s por lance, 30 pares de lados trocados), 27 de 60: no nível do bot de referência, sem ganhar dele; para ganhar, é o degrau 2. Próximo: h3-b com 12.000 partidas e 16.000 passos (`runs/scripts/h3b_chain.sh`), como a h2-b.
 
 **Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 
@@ -599,6 +600,7 @@ Notas: para g e h, a medida foi em 14 partidas de treino e 5 separadas, e a `pol
 | **Bot híbrido (rede de 982 partidas), 3v3, 10 s (noite de 30/11)** | **31 de 60 (52%; faixa de 95%: 39–64%)** |
 | Nota de material ajustada pelos dados, sem rede, 3v3, 10 s (noite de 01/12) | 30 de 60 (faixa 38–62%) |
 | Bot que lê as cartas contra o que não lê, 3v3, 10 s (03/12) | 35 de 60 (58%; faixa 46–70%) |
+| Bot híbrido com a h3-a (32 heróis, imitação), 3v3, 5 s (manhã de 06/12) | 27 de 60 (45%; faixa 33–58%) |
 
 Todos contra o bot de referência, menos o último. Confrontos 3v3 da noite: 30 pares de lados trocados, 14 núcleos, a partir das 19h30 (`runs/scripts/night_arena.sh`); a geração do PC para durante o confronto e volta com 15 núcleos, caindo para 13 às 8h25; o Mac gera a noite toda.
 

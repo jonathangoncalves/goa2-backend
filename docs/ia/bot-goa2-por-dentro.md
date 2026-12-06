@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v108 · 06/12** — Degrau 2 12% mais rápido, mesmos lances: o caro era traduzir a posição para a rede, não a rede (→ Velocidade).
 - **v107 · 06/12** — Corpo a corpo +4,0 x à distância −6,7 na força dos heróis (correlação −0,54); vira régua do ciclo (→ Força dos heróis).
 - **v106 · 06/12** — Decisões suas: Find Familiar copiada mostra as magias a quem copia (opção A, partidas não são mais puladas); onde parar fica para o aprendizado (→ Decisões do Jonathan).
 - **v105 · 06/12** — Arena da h3-a: 27 de 60 (45%), no nível do bot de referência; h3-b treina com 12.000 partidas (→ Confrontos, Treinos e resultados).
@@ -658,6 +659,21 @@ Mais do que testes de laço puro sugeriam, porque o motor cria e copia muitos ob
 | Motor mais rápido + 14 núcleos | não medido | 76 |
 
 Para passar de 100 no 3v3 há três alavancas: 10 s por decisão (dobra as simulações), olhar 1 rodada à frente em vez de 2 (cada simulação custa perto da metade, mas o bot enxerga menos) e trocar o fim da simulação pela rede. Ficaram para depois, porque mudam como o bot joga.
+
+### O degrau 2 em 06/12: a tradução, não a rede
+
+Com a rede guiando a busca (h3-a, 8 simulações por lance), uma partida 3v3 levou 18–20 min (a regra de bolso, 1–2 min). O perfil de 4 rodadas (638 s): montar o grafo da posição 22%, transformá-lo em números 20%, conferir esses números um a um 11%, a rede em si ~11%, o ensaio de upgrade 9%. Pôr a rede em lote na placa de vídeo, a ideia anterior, ganharia pouco: o caro é a tradução.
+
+Três cortes, cada um com a saída conferida byte a byte em 129 posições de 4 partidas:
+
+| Corte | Commit | ms por posição |
+|---|---|---|
+| Antes | — | 90,4 |
+| Não reconferir, valor por valor, o que acabou de ser vetorizado (a guarda de float32 fica, numa conta só sobre o lote) | `f064f9d` | 75,6 |
+| Casos comuns de número e categoria em linha, em vez de uma chamada por valor | `f2b2963` | ~72 |
+| Não revalidar o grafo inteiro ao embrulhá-lo | `5b0e4f2` | ~70 |
+
+Na partida inteira (3v3, seed 900010, 3 rodadas, as duas versões ao mesmo tempo): **318 → 279 s (−12%), os mesmos 280 lances**. O cache das ligações do tabuleiro acerta 97% numa partida real; não precisa mexer. O que sobra está espalhado em dezenas de funções pequenas da montagem do grafo (2–5% cada).
 
 ### A simulação em 03/12
 

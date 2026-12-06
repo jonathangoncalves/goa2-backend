@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from goa2.domain.models.base import BoardEntity
 from goa2.domain.models.enums import TokenType
@@ -38,3 +38,8 @@ class Token(BoardEntity):
     is_facedown: bool = False
     persists_end_of_round: bool = False
     is_immune_to_enemy_actions: bool = False
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Token:
+        # Every field is a scalar, so a shallow copy is a deep one; the state
+        # (35 tokens) is copied for every engine dry run (05/12, as Card).
+        return self.__copy__()

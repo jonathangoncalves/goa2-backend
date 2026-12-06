@@ -91,6 +91,12 @@ _PIECE_CARDS: dict[str, tuple[str, str]] = {
 _TURRET_ID = BoardEntityID("trinkets_turret")
 # The engine's clear action (goa2 engine/steps/cards.py); a count follows it.
 _CLEAR_PROMPT = "Select tokens to clear."
+# Razzle: which of her pieces performs the action (goa2.engine.steps.pieces).
+_PIECE_PROMPT = "Choose which of you performs this action."
+# Ending a move where an enemy hero who still acts this turn can hit with the
+# attack they revealed, holding no card that blocks it: half a zone, per such
+# hero (Jonathan, 05/12; Misa stepped next to two or more enemies 39% of the time).
+_EXPOSURE_PENALTY = 5.0
 # Fast travel usually beats walking (Jonathan, 29/11/2026), unless walking
 # reaches another zone holding enemy units or the card's movement does
 # something of its own.
@@ -126,11 +132,16 @@ class HeuristicAgent:
         exact_cards: bool = False,
         card_rules: bool = True,
         try_options: bool = True,
+        try_upgrades: bool = False,
     ) -> None:
         """``exact_cards``: ask the engine's own card menu, on a copy of the
         game, which actions each card offers here (every card text, ~15 ms a
         card), instead of the quick static checks. For real decisions and the
-        search root; simulations keep the quick checks."""
+        search root; simulations keep the quick checks.
+
+        ``try_upgrades``: choose each upgrade by playing the next round on a copy
+        once per option (~0.4 s an option). For real decisions (live bots,
+        sweeps); simulations and generation draw within the offer instead."""
         import random
 
         self._rng = random.Random(seed)
@@ -144,6 +155,13 @@ class HeuristicAgent:
         # "Choose one" modes and which spell to cast: tried on a copy (below).
         self._try_options = try_options
         self._trials_memo: tuple[Any, ...] | None = None
+        self._try_upgrades = try_upgrades
+        # (request, state, {card id: rehearsed defense blocks?}).
+        self._defense_memo: tuple[Any, ...] | None = None
+        # (request, state, hero id, threats) for the exposure penalty.
+        self._threats_memo: tuple[Any, ...] | None = None
+        # (request, state, mover) of the latest hex request scored.
+        self._mover_memo: tuple[Any, ...] | None = None
 
     # --- helpers -----------------------------------------------------------
     def _enemy_positions(self, state: GameState, team: TeamColor) -> list[Any]:
@@ -806,12 +824,16 @@ class HeuristicAgent:
         opts = list(request.options)
 
         if rt == "UPGRADE_PHASE":
-            return self._choose_upgrade(request)
+            return self._choose_upgrade(state, request)
 
         if not opts:
             return "SKIP" if request.can_skip else None
 
-        if self._tried(request) and self._rng.random() < _OPTION_EXPLORATION:
+        if (
+            self._tried(request)
+            and request.prompt != _PIECE_PROMPT
+            and self._rng.random() < _OPTION_EXPLORATION
+        ):
             # Keep the other modes in the games the nets learn from: what a
             # mode prepares (a turret, a token) shows only later (05/12).
             return selection_value(self._rng.choice(opts))
@@ -845,6 +867,8 @@ class HeuristicAgent:
             team = self._acting_team(state, request)
             if request.prompt.startswith(_CLEAR_PROMPT):
                 return _clear_score(state, str(option.id), team)
+            if self._tried(request):
+                return self._option_trials(state, request).get(str(option.id), 0.0)
             if all(self._unit_team(state, str(o.id)) == team for o in request.options):
                 # Only allies on offer (one who may retrieve a card, one to
                 # swap with): helping beats skipping, which the -5 below made
@@ -854,7 +878,30 @@ class HeuristicAgent:
 
         if rt in ("SELECT_HEX", "MOVEMENT_HEX", "FAST_TRAVEL_DESTINATION", "CHOOSE_RESPAWN_HEX"):
             team = self._acting_team(state, request)
-            return self._hex_score(state, option, team, self._request_enemies(state, request, team))
+            memo = self._mover_memo
+            if memo is not None and memo[0] is request and memo[1] is state:
+                mover = memo[2]
+            else:
+                mover = _hex_mover(state, rt)
+                self._mover_memo = (request, state, mover)
+            mover_hero = state.hero_owner_id(mover) if mover else None
+            if (
+                request.can_skip
+                and mover_hero == str(request.player_id)
+                and self._unit_team(state, str(state.current_actor_id)) not in (None, team)
+            ):
+                # A move an enemy's card offers you: it is there for them
+                # (Rowenna's Throw the Gauntlet pays her 2 coins); the bots
+                # always took it, ~7 coins a game for her (sweep of 05/12).
+                return -1.0
+            threats = (
+                self._request_threats(state, request, mover_hero)
+                if mover_hero == str(request.player_id)
+                else None
+            )
+            return self._hex_score(
+                state, option, team, self._request_enemies(state, request, team), threats
+            )
 
         if self._tried(request):
             return self._option_trials(state, request).get(str(option.id), 0.0)
@@ -868,7 +915,7 @@ class HeuristicAgent:
             return float(_as_int(selection_value(option)))
 
         if rt in ("DEFENSE_CARD", "SELECT_CARD_OR_PASS"):
-            return self._defense_score(request, option)
+            return self._defense_score(state, request, option)
 
         if rt == "SELECT_CARD" and _in_discard(state, request.player_id, str(option.id)):
             # A card back from the discard pile (retrieved, or performed):
@@ -898,6 +945,8 @@ class HeuristicAgent:
         rt = request.request_type.value
         if rt == "SELECT_NUMBER":
             return all("raw" in o.metadata for o in request.options)
+        if rt == "SELECT_UNIT":
+            return request.prompt == _PIECE_PROMPT
         return rt == "SELECT_CARD" and request.prompt == _CAST_SPELL_PROMPT
 
     def _option_trials(self, state: GameState, request: InputRequest) -> dict[str, float]:
@@ -914,13 +963,24 @@ class HeuristicAgent:
             return cast(dict[str, float], memo[2])
         scores = {str(o.id): 0.0 for o in request.options}
         hero = state.get_hero(HeroID(str(request.player_id)))
+        if (
+            hero is not None
+            and hero.team is not None
+            and request.prompt == _PIECE_PROMPT
+            and state.execution_context.get("current_action_type") == ActionType.ATTACK
+        ):
+            # An attack is read from the board: with no target, it does nothing
+            # from any piece, and trying each on a copy only costs time.
+            scores = {str(o.id): self._piece_choice_score(state, o, hero) for o in request.options}
+            self._trials_memo = (request, state, scores)
+            return scores
         if hero is not None and hero.team is not None:
             scores = {str(o.id): _play_out(self, state, request, o, hero) for o in request.options}
         self._trials_memo = (request, state, scores)
         return scores
 
     # --- scoring -----------------------------------------------------------
-    def _defense_score(self, request: InputRequest, option: Any) -> float:
+    def _defense_score(self, state: GameState, request: InputRequest, option: Any) -> float:
         """Not blocking (passing, or a card below the attack) means defeat, so
         block with the card that covers the attack with the least to spare and
         keep the stronger ones. A card that cannot block is worse than passing:
@@ -931,11 +991,43 @@ class HeuristicAgent:
             return 0.0
         value = _as_int(option.metadata.get("defense_value", 0))
         needed = request.context.get("defense_needed")
+        blocks = self._rehearsed_defense(state, request).get(str(option.id))
+        if blocks is not None:
+            # A defense with text (Tigerclaw's Dodge blocks a ranged attack,
+            # Razzle's Crowd Control gains +2 a nearby piece): its printed
+            # number says little, so it was played on a copy. Read by the
+            # number, Tigerclaw passed and died holding the block in 48 of 190
+            # deaths, Razzle in 73 of 224 (sweep of 05/12).
+            if not blocks:
+                return -1.0
+            spare = value - needed if isinstance(needed, int) and value >= needed else 0
+            return 10.0 - 0.5 * spare
         if not isinstance(needed, int):
             return float(value)
         if value < needed:
             return -1.0
         return 10.0 - 0.5 * (value - needed)
+
+    def _rehearsed_defense(self, state: GameState, request: InputRequest) -> dict[str, bool]:
+        """Whether each defense card with text blocks this attack, played on a
+        copy up to the combat's resolution. Cards without text are left out."""
+        memo = self._defense_memo
+        if memo is not None and memo[0] is request and memo[1] is state:
+            return cast(dict[str, bool], memo[2])
+        out: dict[str, bool] = {}
+        hero = state.get_hero(HeroID(str(request.player_id)))
+        for option in request.options if hero is not None else []:
+            card = _hero_card(hero, option.id) if hero is not None else None
+            if card is None or card.current_primary_action not in (
+                ActionType.DEFENSE,
+                ActionType.DEFENSE_SKILL,
+            ):
+                continue
+            blocks = _rehearse_defense(state, request, option)
+            if blocks is not None:
+                out[str(option.id)] = blocks
+        self._defense_memo = (request, state, out)
+        return out
 
     def _action_priority(self, option: Any) -> float:
         return _ACTION_PRIORITY.get(option.metadata.get("type"), 0)
@@ -977,6 +1069,25 @@ class HeuristicAgent:
             default=fallback,
         )
 
+    def _piece_choice_score(self, state: GameState, option: Any, hero: Hero) -> float:
+        """Which of Razzle's pieces attacks: the best target it can hit (0 with
+        none). Drawn at random, 18 of 38 attacks with several pieces went to a
+        piece with nothing to hit (sweep of 05/12). Other actions are tried on
+        a copy instead (``_option_trials``)."""
+        card = hero.current_turn_card
+        if card is None or hero.team is None:
+            return 0.0
+        primary = card.current_primary_action == ActionType.ATTACK
+        try:
+            reach = compute_card_stats(state, UnitID(str(hero.id)), card).range
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return 0.0
+        pairs = self._legal_attack_targets(state, hero, card, reach, text=primary)
+        return max(
+            (self._unit_id_score(state, t, hero.team) for s, t in pairs if s == str(option.id)),
+            default=0.0,
+        )
+
     def _piece_action_score(
         self,
         state: GameState,
@@ -1002,7 +1113,8 @@ class HeuristicAgent:
         team = actor.team
         if team is None:
             return fallback
-        current_score = self._position_score(state, current, team)
+        threats = self._request_threats(state, request, actor_id)
+        current_score = self._position_score(state, current, team, threats=threats)
         if current_score is None:
             return fallback
 
@@ -1033,7 +1145,8 @@ class HeuristicAgent:
 
         enemies = self._request_enemies(state, request, team)
         scores = [
-            self._position_score(state, destination, team, enemies) for destination in destinations
+            self._position_score(state, destination, team, enemies, threats)
+            for destination in destinations
         ]
         legal_scores = [score for score in scores if score is not None]
         if not legal_scores:
@@ -1119,8 +1232,12 @@ class HeuristicAgent:
                         target_scores.append(self._unit_id_score(state, target_id, source.team))
 
         if not target_scores:
-            # Nothing to hit: the attack would end the turn like a hold. This
-            # holds for attacks with card text too (planning already skips them).
+            # Nothing to hit from here: the attack would end the turn like a
+            # hold, unless its text moves first (Combat Reflexes: "Before the
+            # attack: You may move 1 space"), read as planning reads it. Without
+            # this the card planned as an attack walked instead, 75 of 209 plays.
+            if has_card_text and hero is not None and _text_open(self, state, hero, card):
+                return fallback
             return float(_ACTION_PRIORITY[ActionType.HOLD])
         if has_card_text:
             return fallback
@@ -1170,7 +1287,12 @@ class HeuristicAgent:
         return enemies
 
     def _hex_score(
-        self, state: GameState, option: Any, team: TeamColor, enemies: list[Any] | None = None
+        self,
+        state: GameState,
+        option: Any,
+        team: TeamColor,
+        enemies: list[Any] | None = None,
+        threats: list[tuple[list[Any], int]] | None = None,
     ) -> float:
         hexd = option.metadata.get("hex")
         if hexd is None:
@@ -1179,7 +1301,19 @@ class HeuristicAgent:
             destination = Hex.model_validate(hexd)
         except (TypeError, ValueError):
             return 0.0
-        return self._position_score(state, destination, team, enemies) or 0.0
+        return self._position_score(state, destination, team, enemies, threats) or 0.0
+
+    def _request_threats(
+        self, state: GameState, request: InputRequest, hero_id: str | None
+    ) -> list[tuple[list[Any], int]]:
+        """``_threats`` once per pending request (scored destination by destination)."""
+        memo = self._threats_memo
+        if memo is not None and memo[0] is request and memo[1] is state and memo[2] == hero_id:
+            return cast(list[tuple[list[Any], int]], memo[3])
+        hero = state.get_hero(HeroID(hero_id)) if hero_id else None
+        threats = _threats(state, hero) if hero is not None else []
+        self._threats_memo = (request, state, hero_id, threats)
+        return threats
 
     def _position_score(
         self,
@@ -1187,9 +1321,11 @@ class HeuristicAgent:
         destination: Hex,
         team: TeamColor,
         enemies: list[Any] | None = None,
+        threats: list[tuple[list[Any], int]] | None = None,
     ) -> float | None:
         """``enemies``: ``_enemy_positions(state, team)``, when scoring many
-        destinations of one state."""
+        destinations of one state. ``threats``: ``_threats`` for the hero who
+        would stand there (the exposure penalty)."""
         zid = self._zone_of(state, destination)
         if zid is None:
             return None
@@ -1216,27 +1352,48 @@ class HeuristicAgent:
 
         # Kept non-negative: a destination must outscore skipping the move
         # (an option the prior scores 0), which a negative score did not.
-        return 10.0 * float(len(state.board.zones) - from_fight) + approach
+        # The exposure penalty is the exception: there, not moving is better.
+        exposed = 0
+        if threats:
+            topology = get_topology_service()
+            exposed = sum(
+                1
+                for positions, reach in threats
+                if any(topology.distance(p, destination, state) <= reach for p in positions)
+            )
+        return (
+            10.0 * float(len(state.board.zones) - from_fight)
+            + approach
+            - (_EXPOSURE_PENALTY * exposed)
+        )
 
-    def _choose_upgrade(self, request: InputRequest) -> Any:
+    def _choose_upgrade(self, state: GameState, request: InputRequest) -> Any:
+        """Which color to upgrade and which card of its pair to take (the other
+        becomes an item). Always the first card of the attack color, it was:
+        half the tier II/III cards never played, Misa kept an attack-3 card
+        (28.5% of her games won; 49.5% with the stronger one), Arien and
+        Ursafar kept items that carried them (sweep of 05/12). With
+        ``try_upgrades`` each option plays the next round on a copy and the
+        one that comes out ahead in lives wins (Jonathan's choice, 05/12);
+        otherwise, and on ties, a draw among the options."""
         players = request.context.get("players", {})
         for hid, info in players.items():
             if info.get("remaining", 0) > 0 and info.get("options"):
-                # Prefer a group containing an attack card; else first group.
-                groups = info["options"]
-                group = next(
-                    (
-                        g
-                        for g in groups
-                        if any(
-                            d.get("primary_action") == ActionType.ATTACK
-                            for d in g.get("card_details", [])
-                        )
-                    ),
-                    groups[0],
-                )
-                pair = group.get("pair") or [d["id"] for d in group.get("card_details", [])]
-                return {"hero_id": hid, "card_id": pair[0]}
+                choices = [
+                    card_id
+                    for group in info["options"]
+                    for card_id in (
+                        group.get("pair") or [d["id"] for d in group.get("card_details", [])]
+                    )
+                ]
+                if not choices:
+                    continue
+                hero = state.get_hero(HeroID(hid))
+                if self._try_upgrades and len(choices) > 1 and hero is not None and hero.team:
+                    scores = {c: _upgrade_trial(self, state, request, hero, c) for c in choices}
+                    best = max(scores.values())
+                    choices = [c for c in choices if scores[c] == best]
+                return {"hero_id": hid, "card_id": self._rng.choice(choices)}
         return None
 
 
@@ -1399,6 +1556,7 @@ def _opens_plainly(step: Any) -> bool:
         AttackSequenceStep,
         CastSpellStep,
         CheckContextConditionStep,
+        CountStep,
         MultiSelectStep,
         PerformPrimaryActionStep,
         SelectStep,
@@ -1416,7 +1574,8 @@ def _opens_plainly(step: Any) -> bool:
         | CastSpellStep
         | PerformPrimaryActionStep
         | SetContextFlagStep
-        | CheckContextConditionStep,
+        | CheckContextConditionStep
+        | CountStep,  # a count only feeds a condition (Blend Into Shadows: terrain beside)
     )
 
 
@@ -1437,6 +1596,7 @@ def _walk_text(
         AttackSequenceStep,
         CastSpellStep,
         CheckContextConditionStep,
+        CountStep,
         MultiSelectStep,
         PerformPrimaryActionStep,
         SelectStep,
@@ -1447,7 +1607,7 @@ def _walk_text(
         step = steps[i]
         if step.should_skip(ctx):
             continue
-        if isinstance(step, SetContextFlagStep | CheckContextConditionStep):
+        if isinstance(step, SetContextFlagStep | CheckContextConditionStep | CountStep):
             step.resolve(state, ctx)  # they only write the context
             continue
         if isinstance(step, AttackSequenceStep):
@@ -1493,6 +1653,29 @@ def _walk_text(
             options = result.input_request.options if result.input_request else []
             if not (result.requires_input and options):
                 continue  # nothing to pick and optional, or picked by itself
+            if (
+                isinstance(step, SelectStep)
+                and step.target_type in (TargetType.UNIT, TargetType.UNIT_OR_TOKEN)
+                and step.output_key
+            ):
+                # Read on with each pick: what comes next may need it
+                # (Phantasmal Warrior: an Illusion in range, then a space next
+                # to an enemy hero it can reach). Stopping at the first choice
+                # played the card with no attack in 81 of 355 attack turns.
+                return any(
+                    _walk_text(
+                        agent,
+                        state,
+                        hero,
+                        card,
+                        steps,
+                        i + 1,
+                        {**ctx, step.output_key: str(o.id)},
+                        spells_out,
+                        reach,
+                    )
+                    for o in options
+                )
             if getattr(step, "target_type", None) != TargetType.HEX:
                 return True
             positions = state.get_positions(str(hero.id))
@@ -1527,7 +1710,13 @@ def _walk_text(
         if card.current_primary_action == ActionType.ATTACK:
             continue  # on an attack card the attack is the point: read on to it
         return True  # a skill that changes the game does something
-    return True
+    # Read to the end: a skill whose every step stayed off ("If you are
+    # adjacent to terrain", "If enraged") does nothing here. Tigerclaw's Blend
+    # Into Shadows away from terrain played as a skill in 141 of 310 plays.
+    return reach is not None or card.current_primary_action not in (
+        ActionType.SKILL,
+        ActionType.DEFENSE_SKILL,
+    )
 
 
 # What a skill step can change, cheapest to compare first (a change usually
@@ -1618,7 +1807,11 @@ def _play_out(
     hero_id = str(hero.id)
     events: list[Any] = []
     where = state.get_positions(hero_id)
-    start = max((agent._position_score(state, p, team) or 0.0 for p in where), default=0.0)
+    threats = _threats(state, hero)
+    start = max(
+        (agent._position_score(state, p, team, threats=threats) or 0.0 for p in where),
+        default=0.0,
+    )
     inner = HeuristicAgent(seed=0, live_hints=agent._live_hints, try_options=False)
     try:
         trial = clone_state(state)
@@ -1650,7 +1843,10 @@ def _play_out(
     # Where the hero ended up, against the fight as it stood: a wave the
     # action pushed moves the fight, not the hero.
     there = trial.get_positions(hero_id)
-    end = max((agent._position_score(state, p, team) or 0.0 for p in there), default=start)
+    end = max(
+        (agent._position_score(state, p, team, threats=threats) or 0.0 for p in there),
+        default=start,
+    )
     enemy = TeamColor.BLUE if team == TeamColor.RED else TeamColor.RED
     score = float(
         (trial.teams[team].life_counters - state.teams[team].life_counters)
@@ -1676,6 +1872,155 @@ def _action_over(state: GameState, step: Any) -> bool:
     """Stop a play-out where the action ends: the turn's wrap-up (the wave,
     the next hero) is not what the option did, and cost most of the time."""
     return type(step).__name__ == "FinalizeHeroTurnStep"
+
+
+def _at_combat(state: GameState, step: Any) -> bool:
+    return type(step).__name__ == "ResolveCombatStep"
+
+
+def _rehearse_defense(state: GameState, request: Any, option: Any) -> bool | None:
+    """Play the defense card on a copy up to the combat's resolution, resolve
+    just that step, and read whether the attack was blocked. None: it could not
+    be played out (an engine error, too many questions on the way)."""
+    from goa2.domain.input import InputResponse
+    from goa2.engine.probe import clone_state
+    from goa2.engine.session import GameSession
+
+    inner = HeuristicAgent(seed=0, try_options=False)
+    try:
+        trial = clone_state(state)
+        session = GameSession(trial, create_rollback_snapshots=False)
+        result = session.advance(
+            InputResponse(request_id=request.id, selection=selection_value(option)),
+            stop_before_step=_at_combat,
+        )
+        for _ in range(_PLAY_OUT_STEPS):
+            if trial.execution_stack and _at_combat(trial, trial.execution_stack[-1]):
+                break
+            pending = result.input_request
+            if pending is None or pending.request_type.value in (
+                "DEFENSE_CARD",
+                "SELECT_CARD_OR_PASS",
+            ):
+                return None
+            owner = str(pending.player_id)
+            answer = inner.choose_input(
+                trial, pending, owned_hero_ids=frozenset({owner}), decision_owner_hero_id=owner
+            )
+            result = session.advance(
+                InputResponse(request_id=pending.id, selection=answer),
+                stop_before_step=_at_combat,
+            )
+        else:
+            return None
+        step = trial.execution_stack.pop()
+        step.resolve(trial, trial.execution_context)
+        return bool(trial.execution_context.get("block_succeeded"))
+    except Exception:  # ponytail: an engine error falls back to the printed number
+        return None
+
+
+def _hex_mover(state: GameState, request_type: str) -> str | None:
+    """The unit a pending hex choice moves or places: the move/place step below
+    the choice on the engine's stack that reads its answer (a basic move or
+    fast travel: the acting piece). None when the choice moves nobody."""
+    if request_type in ("MOVEMENT_HEX", "FAST_TRAVEL_DESTINATION"):
+        actor = state.current_actor_id
+        return state.resolve_board_actor(str(actor)) if actor else None
+    stack = state.execution_stack
+    if not stack:
+        return None
+    top = stack[-1]
+    if type(top).__name__ == "SpawnHeroPieceStep":
+        return str(top.hero_id)
+    key = getattr(top, "output_key", None)
+    if not key:
+        return None
+    for step in reversed(stack[:-1]):
+        if getattr(step, "destination_key", None) != key:
+            continue
+        if not (hasattr(step, "unit_id") or hasattr(step, "unit_key")):
+            return None  # it moves or places a token (Min's mines), not a unit
+        unit = getattr(step, "unit_id", None)
+        if not unit and getattr(step, "unit_key", None):
+            unit = state.execution_context.get(step.unit_key)
+        if not unit:
+            unit = state.current_actor_id
+        return str(unit) if unit else None
+    return None
+
+
+def _threats(state: GameState, hero: Hero) -> list[tuple[list[Any], int]]:
+    """Enemy heroes who still act this turn with an attack revealed that the
+    hero's hand cannot block: (where they stand, how far the attack reaches).
+    Public information only: the turn's cards are face up once revealed."""
+    if not state.unresolved_hero_ids or hero.team is None:
+        return []
+    guard = max(
+        (
+            stats.get_computed_stat(
+                state,
+                UnitID(str(hero.id)),
+                StatType.DEFENSE,
+                card.get_base_stat_value(StatType.DEFENSE),
+                performing_card=card,
+            )
+            for card in hero.hand
+            if card.current_primary_action in (ActionType.DEFENSE, ActionType.DEFENSE_SKILL)
+            or ActionType.DEFENSE in card.current_secondary_actions
+        ),
+        default=0,
+    )
+    out: list[tuple[list[Any], int]] = []
+    for hid in state.unresolved_hero_ids:
+        enemy = state.get_hero(HeroID(str(hid)))
+        if enemy is None or enemy.team in (None, hero.team):
+            continue
+        card = enemy.current_turn_card
+        if card is None or card.is_facedown or card.current_primary_action != ActionType.ATTACK:
+            continue
+        try:
+            attack = compute_card_stats(state, UnitID(str(enemy.id)), card)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if attack.primary_value > guard:
+            out.append((state.get_positions(str(enemy.id)), attack.range))
+    return out
+
+
+def _upgrade_trial(
+    agent: HeuristicAgent, state: GameState, request: Any, hero: Hero, card_id: str
+) -> float:
+    """Take ``card_id`` on a copy and play on through the next round, every hero
+    by the rule of thumb with the same seeds for every option: lives the hero's
+    team came out ahead (lost by the enemy minus lost by it)."""
+    from automata.harness.game_runner import continue_game
+    from goa2.domain.input import InputResponse
+    from goa2.engine.probe import clone_state
+    from goa2.engine.session import GameSession
+
+    team = hero.team
+    assert team is not None
+    enemy = TeamColor.BLUE if team == TeamColor.RED else TeamColor.RED
+    heroes = [str(h.id) for t in state.teams.values() for h in t.heroes]
+    inner = {
+        hid: HeuristicAgent(seed=i, live_hints=agent._live_hints, try_options=False)
+        for i, hid in enumerate(heroes)
+    }
+    try:
+        trial = clone_state(state)
+        GameSession(trial, create_rollback_snapshots=False).advance(
+            InputResponse(
+                request_id=request.id, selection={"hero_id": str(hero.id), "card_id": card_id}
+            )
+        )
+        continue_game(trial, inner, max_rounds=2)  # this round's end, then the next round
+    except Exception:  # ponytail: an engine error leaves the option unscored, never a crash
+        return 0.0
+    return float(
+        (trial.teams[team].life_counters - state.teams[team].life_counters)
+        - (trial.teams[enemy].life_counters - state.teams[enemy].life_counters)
+    )
 
 
 # A tried option's own action rarely asks more than a few questions.

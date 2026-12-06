@@ -56,6 +56,11 @@ CONSTANT_ALLOWED = {
     ("EFFECT", "scope_range"),
     ("MARKER", "marker_type"),
     ("MARKER", "value"),  # no marker at all in this game since the 05/12 heuristic changes
+    # Only Min's mines are facedown and passable; since the sweep fixes of 05/12
+    # this game takes another course and Min never lays them (the card still
+    # reads open: tests/automata/test_heuristic_agent.py and docs/ia v97).
+    ("TOKEN", "is_facedown"),
+    ("TOKEN", "is_passable"),
     # Placeholders the encoder never computes yet (pending decision: they need
     # pathfinding per unit pair, a generation-speed cost).
     *(

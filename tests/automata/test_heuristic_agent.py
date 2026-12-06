@@ -1142,3 +1142,249 @@ def test_wuk_and_trinkets_want_their_pieces_in_the_fight() -> None:
     assert (
         agent._live_card_hint(state, hero, saplings, state.get_positions("hero_wuk"), set()) == 0.0
     )
+
+
+# --- Sweep of 05/12: the nine extremes (docs/ia, "Força dos heróis") -------------
+
+
+def _attack_on_tigerclaw(ranged: bool):  # type: ignore[no-untyped-def]
+    """Tigerclaw holding only Dodge ("Block a ranged attack"), attacked for 4."""
+    from automata.runtime.effects import register_all_effects
+    from goa2.domain.models import GamePhase
+    from goa2.engine.handler import push_steps
+    from goa2.engine.session import GameSession
+    from goa2.engine.steps import AttackSequenceStep
+    from goa2.engine.topology import get_topology_service
+
+    register_all_effects()
+    state = GameSetup.create_game(
+        DEFAULT_MAP, ["Tigerclaw"], ["Silverarrow"], game_type="LONG", seed=1
+    )
+    tigerclaw = state.get_hero(HeroID("hero_tigerclaw"))
+    assert tigerclaw is not None
+    free = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+    state.place_entity("hero_tigerclaw", free[0])
+    distance = 2 if ranged else 1
+    near = next(
+        h for h in free[1:] if get_topology_service().distance(free[0], h, state) == distance
+    )
+    state.place_entity("hero_silverarrow", near)
+    tigerclaw.hand = [next(c for c in tigerclaw.deck if c.id == "dodge")]
+    state.phase = GamePhase.RESOLUTION
+    state.current_actor_id = HeroID("hero_silverarrow")
+    state.execution_context["victim"] = "hero_tigerclaw"
+    attack = AttackSequenceStep(damage=4, range_val=3, is_ranged=ranged, target_id_key="victim")
+    push_steps(state, [attack])
+    request = GameSession(state).advance().input_request
+    assert request is not None and request.request_type.value == "SELECT_CARD_OR_PASS"
+    return state, request
+
+
+@pytest.mark.parametrize(("ranged", "expected"), [(True, "dodge"), (False, "PASS")])
+def test_a_defense_with_text_is_played_on_a_copy_not_read_by_its_number(ranged, expected) -> None:
+    """Dodge has no printed defense; read as 0 it lost to passing, and Tigerclaw
+    died holding the block in 48 of 190 deaths. Rehearsed, it blocks a ranged
+    attack and is useless against a melee one."""
+    state, request = _attack_on_tigerclaw(ranged)
+    assert HeuristicAgent(seed=0).choose_input(state, request) == expected
+
+
+def test_upgrades_draw_among_every_card_offered_or_try_them_on_a_copy(monkeypatch) -> None:
+    """It always took the first card of the attack color: half the tier II/III
+    cards never played (Misa kept an attack-3 card)."""
+    from goa2.domain.input import InputRequestType, create_input_request
+
+    state, hero = _new_game()
+    groups = [{"pair": ["a", "b"]}, {"pair": ["c", "d"]}]
+    request = create_input_request(
+        request_type=InputRequestType.UPGRADE_PHASE,
+        player_id="simultaneous",
+        prompt="Upgrade",
+        options=[],
+        players={str(hero.id): {"remaining": 1, "options": groups}},
+    )
+    drawn = {HeuristicAgent(seed=s).choose_input(state, request)["card_id"] for s in range(40)}
+    assert drawn == {"a", "b", "c", "d"}
+
+    lives = {"a": 0.0, "b": 0.0, "c": 1.0, "d": -1.0}
+    monkeypatch.setattr(heuristic_module, "_upgrade_trial", lambda a, s, r, h, c: lives[c])
+    tried = HeuristicAgent(seed=0, try_upgrades=True).choose_input(state, request)
+    assert tried == {"hero_id": str(hero.id), "card_id": "c"}
+
+
+def test_a_skill_whose_condition_fails_does_nothing() -> None:
+    """Blend Into Shadows away from terrain played as a skill in 141 of 310
+    plays: the reading stopped at the count of terrain beside him."""
+    from automata.runtime.effects import register_all_effects
+
+    register_all_effects()
+    state = GameSetup.create_game(
+        DEFAULT_MAP, ["Tigerclaw"], ["Silverarrow"], game_type="LONG", seed=1
+    )
+    tigerclaw = state.get_hero(HeroID("hero_tigerclaw"))
+    assert tigerclaw is not None
+    tiles = state.board.tiles
+
+    def beside_terrain(h) -> bool:  # type: ignore[no-untyped-def]
+        return any(n in tiles and tiles[n].is_terrain for n in state.board.get_neighbors(h))
+
+    free = [h for h, t in tiles.items() if not t.is_terrain and not t.is_obstacle]
+    blend = next(c for c in tigerclaw.hand + tigerclaw.deck if c.id == "blend_into_shadows")
+    agent = HeuristicAgent(seed=0)
+    state.place_entity("hero_tigerclaw", next(h for h in free if not beside_terrain(h)))
+    assert heuristic_module._text_open(agent, state, tigerclaw, blend) is False
+    state.place_entity("hero_tigerclaw", next(h for h in free if beside_terrain(h)))
+    assert heuristic_module._text_open(agent, state, tigerclaw, blend) is True
+
+
+@pytest.mark.parametrize(("enemy_at", "attacks"), [((2, 0, -2), True), ((4, 0, -4), False)])
+def test_an_attack_after_a_move_keeps_its_score_when_the_hero_acts(enemy_at, attacks) -> None:
+    """Combat Reflexes ("Before the attack: You may move 1 space") planned as an
+    attack and then walked: at action time nobody was adjacent yet."""
+    from tests.engine.effects.builders import hero_card
+
+    state = _line_state("Tigerclaw", enemy_at)
+    tigerclaw = state.get_hero(HeroID("hero_tigerclaw"))
+    assert tigerclaw is not None
+    tigerclaw.current_turn_card = hero_card("Tigerclaw", "combat_reflexes")
+    option = SimpleNamespace(metadata={"value": 4})
+    score = HeuristicAgent(seed=0)._basic_attack_score(
+        state, option, "hero_tigerclaw", "hero_tigerclaw", 7.0
+    )
+    assert (score == 7.0) is attacks
+
+
+@pytest.mark.parametrize(("illusion_away", "attacks"), [(2, True), (3, False)])
+def test_each_choice_of_a_card_text_is_read_on(illusion_away, attacks) -> None:
+    """Phantasmal Warrior moves an Illusion in range 1 space next to an enemy
+    hero, then attacks. Read only up to "an Illusion in range", it was played
+    with no attack in 81 of 355 of NebKher's attack turns."""
+    from automata.runtime.effects import register_all_effects
+    from goa2.domain.models.enums import TokenType
+    from goa2.engine.topology import get_topology_service
+
+    register_all_effects()
+    state = GameSetup.create_game(DEFAULT_MAP, ["NebKher"], ["Brogan"], game_type="LONG", seed=1)
+    neb = state.get_hero(HeroID("hero_nebkher"))
+    assert neb is not None
+    topology = get_topology_service()
+    free = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+
+    def at(origin, distance, *, but=()):  # type: ignore[no-untyped-def]
+        return next(
+            h
+            for h in free
+            if h not in but
+            and topology.distance(origin, h, state) == distance
+            and all(topology.distance(b, h, state) >= 2 for b in but)
+        )
+
+    state.place_entity("hero_nebkher", free[0])
+    enemy = at(free[0], 4, but=(free[0],))
+    state.place_entity("hero_brogan", enemy)
+    illusion = state.token_pool[TokenType.ILLUSION][0]
+    illusion.owner_id = HeroID("hero_nebkher")
+    spot = next(
+        h
+        for h in free
+        if topology.distance(enemy, h, state) == illusion_away
+        and topology.distance(free[0], h, state) <= 5
+        and topology.distance(free[0], h, state) >= 2
+    )
+    state.place_entity(str(illusion.id), spot)
+    warrior = next(c for c in neb.hand + neb.deck if c.id == "phantasmal_warrior")
+    warrior = warrior.model_copy(update={"is_facedown": False})
+    assert heuristic_module._text_open(HeuristicAgent(seed=0), state, neb, warrior) is attacks
+
+
+def test_razzle_attacks_with_the_piece_that_has_a_target() -> None:
+    """Drawn at random, 18 of 38 of her attacks with several pieces went to a
+    piece with nothing to hit."""
+    from goa2.domain.hex import Hex
+    from goa2.domain.input import InputRequestType, create_input_request
+    from goa2.engine.hero_pieces import create_hero_pieces, piece_id
+    from tests.engine.effects.builders import EffectScenarioBuilder, hero_card
+
+    state = (
+        EffectScenarioBuilder()
+        .line_board(length=6)
+        .red_hero("hero_razzle", at=(0, 0, 0), current_card=hero_card("Razzle", "stunt_doubles"))
+        .blue_minion("blue_minion", at=(4, 0, -4))
+        .with_actor("hero_razzle")
+        .build()
+    )
+    razzle = state.get_hero(HeroID("hero_razzle"))
+    assert razzle is not None
+    razzle.piece_supply = 4
+    state.remove_entity("hero_razzle")
+    create_hero_pieces(state, razzle)
+    state.place_entity(piece_id("hero_razzle", 1), Hex(q=0, r=0, s=0))
+    state.place_entity(piece_id("hero_razzle", 2), Hex(q=3, r=0, s=-3))
+    state.execution_context["current_action_type"] = ActionType.ATTACK
+    request = create_input_request(
+        request_type=InputRequestType.SELECT_UNIT,
+        player_id="hero_razzle",
+        prompt="Choose which of you performs this action.",
+        options=[piece_id("hero_razzle", 1), piece_id("hero_razzle", 2)],
+    )
+    for seed in range(8):  # never the 25% exploration of "choose one" modes
+        assert HeuristicAgent(seed=seed).choose_input(state, request) == piece_id("hero_razzle", 2)
+
+
+def test_a_move_an_enemys_card_offers_is_declined() -> None:
+    """Throw the Gauntlet: "that hero may move 1 space; if they do, gain 2
+    coins". The bots always moved, ~7 coins a game for Rowenna."""
+    from goa2.domain.models.enums import TargetType
+    from goa2.engine.filters import MovementPathFilter
+    from goa2.engine.handler import push_steps
+    from goa2.engine.session import GameSession
+    from goa2.engine.steps import MoveUnitStep, SelectStep
+
+    state = _line_state("Rowenna", (2, 0, -2))
+    state.current_actor_id = HeroID("hero_rowenna")
+    state.execution_context["target_hero"] = "blue_hero"
+    push_steps(
+        state,
+        [
+            SelectStep(
+                target_type=TargetType.HEX,
+                prompt="You may move 1 space (Rowenna gains 2 coins if you do)",
+                output_key="enemy_move_dest",
+                is_mandatory=False,
+                override_player_id_key="target_hero",
+                filters=[MovementPathFilter(range_val=1, unit_key="target_hero")],
+            ),
+            MoveUnitStep(unit_key="target_hero", destination_key="enemy_move_dest"),
+        ],
+    )
+    request = GameSession(state).advance().input_request
+    assert request is not None and str(request.player_id) == "blue_hero"
+    assert HeuristicAgent(seed=0).choose_input(state, request) == "SKIP"
+
+
+def test_ending_where_an_enemy_still_to_act_can_kill_you_costs_half_a_zone() -> None:
+    """Misa placed herself next to two or more enemies 39% of the time; the
+    revealed attack of a hero still to act, with nothing in hand to block it."""
+    from goa2.domain.hex import Hex
+    from tests.engine.effects.builders import EffectScenarioBuilder, hero_card
+
+    state = (
+        EffectScenarioBuilder()
+        .line_board(length=6)
+        .red_hero("hero_misa", at=(0, 0, 0))
+        .blue_hero(
+            "blue_hero", at=(3, 0, -3), current_card=hero_card("Tigerclaw", "combat_reflexes")
+        )
+        .with_actor("hero_misa")
+        .build()
+    )
+    misa = state.get_hero(HeroID("hero_misa"))
+    assert misa is not None and misa.team is not None
+    agent = HeuristicAgent(seed=0)
+    threats = heuristic_module._threats(state, misa)
+    beside = agent._position_score(state, Hex(q=2, r=0, s=-2), misa.team, threats=threats)
+    apart = agent._position_score(state, Hex(q=1, r=0, s=-1), misa.team, threats=threats)
+    assert beside is not None and apart is not None
+    assert apart - beside == pytest.approx(5.0 - 0.1)  # the penalty, less one hex of approach
+    misa.hand = [hero_card("Ursafar", "angry_roar")]  # defense 4 holds the attack of 4
+    assert heuristic_module._threats(state, misa) == []  # a card that blocks it: no threat

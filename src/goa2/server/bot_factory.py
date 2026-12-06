@@ -98,7 +98,7 @@ def agent_for_spec(
     if spec.kind == "random":
         return RandomAgent(seed=seed)
     if spec.kind == "heuristic":
-        return HeuristicAgent(seed=seed, live_hints=True, exact_cards=True)
+        return HeuristicAgent(seed=seed, live_hints=True, exact_cards=True, try_upgrades=True)
     if spec.kind == "ismcts":
         settings = spec.search or SearchSettings()
         # Live hints only for classic bots: a learned bot's own policy decides.
@@ -231,6 +231,8 @@ def agent_for_spec(
             leaf_evaluator=leaf,
             continuation_policy=continuation,
             strategy=strategy,
+            # The upgrade is never searched: a real decision, tried on a copy.
+            decision_policy=HeuristicAgent(seed=seed, live_hints=True, try_upgrades=True),
         )
     raise ValueError(f"unsupported bot kind: {spec.kind!r}")
 

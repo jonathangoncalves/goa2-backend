@@ -421,9 +421,25 @@ class SelectStep(GameStep):
                 # before anything happens is not on offer, like an attack with no
                 # target (see goa2.engine.probe). Only the offer narrows: an answer
                 # is still checked against every mode, so old replays stay valid.
-                useful = [
-                    n for n in valid_candidates if choice_does_something(state, self, n, floor=0)
-                ]
+                if probing() > 0:
+                    # Inside a dry run only whether any mode can do something
+                    # counts (the enclosing run stops at this request): stop at
+                    # the first. Each mode tried is a copy of the game; on the
+                    # rule-of-thumb games this was ~5% of the time (05/12).
+                    useful = next(
+                        (
+                            [n]
+                            for n in valid_candidates
+                            if choice_does_something(state, self, n, floor=0)
+                        ),
+                        [],
+                    )
+                else:
+                    useful = [
+                        n
+                        for n in valid_candidates
+                        if choice_does_something(state, self, n, floor=0)
+                    ]
                 if not useful and probing() > 0:
                     # Tried while offering the action itself: no mode can do
                     # anything, so neither can the action (as with a spell).

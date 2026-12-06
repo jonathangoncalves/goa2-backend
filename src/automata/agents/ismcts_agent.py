@@ -67,8 +67,13 @@ class ISMCTSAgent:
         cutoff_observer: CutoffObserver | None = None,
         prior: SearchPolicy | None = None,
         strategy: SearchStrategy | None = None,
+        decision_policy: Agent | None = None,
     ) -> None:
+        """``decision_policy``: answers the requests the search does not branch
+        on (the simultaneous upgrade), when they should be decided with more care
+        than inside a simulation; by default the environment policy does."""
         self._cfg = config or SearchConfig()
+        self._decision_policy = decision_policy
         if prior is not None and not self._cfg.use_prior:
             raise ValueError("an explicit prior cannot be used when use_prior=False")
         self._policy: Agent = environment_policy or HeuristicAgent(self._cfg.seed)
@@ -137,7 +142,7 @@ class ISMCTSAgent:
                 raise ValueError("owned_hero_ids must be non-empty")
             if hero.id not in owned_hero_ids:
                 raise ValueError(
-                    f"hero {hero.id!r} must be in owned_hero_ids " f"{sorted(owned_hero_ids)!r}"
+                    f"hero {hero.id!r} must be in owned_hero_ids {sorted(owned_hero_ids)!r}"
                 )
             owned = owned_hero_ids
 
@@ -248,7 +253,7 @@ class ISMCTSAgent:
         # respond); raise rather than answer arbitrarily.
         if not _branchable(request):
             if pid == _SIMULTANEOUS_PLAYER_ID:
-                return self._policy.choose_input(state, request)
+                return (self._decision_policy or self._policy).choose_input(state, request)
             raise ValueError(
                 f"non-branchable request addressed to {pid!r} has no options "
                 "and is not a simultaneous/global broadcast — refusing to "

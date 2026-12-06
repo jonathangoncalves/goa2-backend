@@ -1407,3 +1407,84 @@ def test_a_skill_waiting_on_enemy_heroes_reads_open() -> None:
     # Far apart in their bases: nobody in radius, no condition holds now.
     assert heuristic_module._text_open(agent, state, dodger, hero_card("Dodger", "death_trap"))
     assert not heuristic_module._text_open(agent, state, ursafar, hero_card("Ursafar", "sniff_out"))
+
+
+def test_a_named_color_avoids_what_the_enemies_have_shown() -> None:
+    """Imbue Doubt names a color an enemy in radius will discard next turn.
+    Unscored, the first color (BLUE) was named 270 times in 270 (06/12); a
+    color an enemy has shown face up this round is likely gone from his hand."""
+    from automata.runtime.effects import register_all_effects
+    from goa2.domain.input import InputOption, InputRequest, InputRequestType
+
+    register_all_effects()
+    state = GameSetup.create_game(DEFAULT_MAP, ["NebKher"], ["Brogan"], game_type="LONG", seed=1)
+    brogan = state.get_hero(HeroID("hero_brogan"))
+    assert brogan is not None
+    blue = next(c for c in brogan.hand + brogan.deck if c.color and c.color.value == "BLUE")
+    brogan.played_cards = [blue.model_copy(update={"is_facedown": False})]
+    colors = ["BLUE", "GOLD", "GREEN", "RED", "SILVER"]
+    request = InputRequest(
+        request_type=InputRequestType.SELECT_OPTION,
+        player_id="hero_nebkher",
+        prompt="Imbue Doubt: Name a card color",
+        options=[InputOption(id=c, text=c) for c in colors],
+    )
+    named = {HeuristicAgent(seed=s).choose_input(state, request) for s in range(30)}
+    assert "BLUE" not in named and len(named) > 1
+
+
+@pytest.mark.parametrize("far_first", [True, False])
+def test_an_illusion_that_reaches_no_hero_is_not_the_one_moved(far_first: bool) -> None:
+    """Phantasmal Warrior at action time: of two Illusions, move the one that
+    can end next to an enemy hero; drawn at random, 54 of 114 plays attacked
+    nobody (06/12)."""
+    from automata.runtime.effects import register_all_effects
+    from goa2.domain.models.enums import TokenType
+    from goa2.engine.topology import get_topology_service
+
+    register_all_effects()
+    state = GameSetup.create_game(DEFAULT_MAP, ["NebKher"], ["Brogan"], game_type="LONG", seed=1)
+    neb = state.get_hero(HeroID("hero_nebkher"))
+    assert neb is not None
+    topology = get_topology_service()
+    free = [h for h in state.board.zones["Mid"].hexes if not state.board.get_tile(h).is_obstacle]
+    state.place_entity("hero_nebkher", free[0])
+    enemy = next(h for h in free if topology.distance(free[0], h, state) == 4)
+    state.place_entity("hero_brogan", enemy)
+    near_spot = next(
+        h
+        for h in free
+        if topology.distance(enemy, h, state) == 2
+        and 2 <= topology.distance(free[0], h, state) <= 4
+    )
+    far_spot = next(
+        h
+        for h in free
+        if topology.distance(enemy, h, state) >= 5
+        and 1 <= topology.distance(free[0], h, state) <= 4
+        and h != near_spot
+    )
+    near, far = state.token_pool[TokenType.ILLUSION][:2]
+    for token, spot in ((near, near_spot), (far, far_spot)):
+        token.owner_id = HeroID("hero_nebkher")
+        state.place_entity(str(token.id), spot)
+    warrior = next(c for c in neb.hand + neb.deck if c.id == "phantasmal_warrior")
+    neb.current_turn_card = warrior.model_copy(update={"is_facedown": False})
+    state.current_actor_id = neb.id
+    steps = heuristic_module._card_steps(state, neb, neb.current_turn_card)
+    assert steps is not None
+    pick = next(i for i, s in enumerate(steps) if getattr(s, "output_key", None) == "pw_token")
+    ctx: dict = {"pw_choice": 1}
+    for step in steps[:pick]:
+        if type(step).__name__ == "CheckContextConditionStep":
+            step.resolve(state, ctx)
+    state.execution_context.update(ctx)
+    state.execution_stack[:] = list(reversed(steps[pick:]))
+    request = steps[pick].model_copy(deep=True).resolve(state, dict(ctx)).input_request
+    assert request is not None
+    ids = [str(o.id) for o in request.options]
+    assert set(ids) == {str(near.id), str(far.id)}
+    if far_first:
+        request.options.sort(key=lambda o: str(o.id) != str(far.id))
+    picks = {HeuristicAgent(seed=s).choose_input(state, request) for s in range(20)}
+    assert picks == {str(near.id)}

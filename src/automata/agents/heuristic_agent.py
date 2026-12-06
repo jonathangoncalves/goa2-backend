@@ -841,9 +841,12 @@ class HeuristicAgent:
             # Keep the other modes in the games the nets learn from: what a
             # mode prepares (a turret, a token) shows only later (05/12).
             return selection_value(self._rng.choice(opts))
-        if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER"):
-            # Equal targets (a hero and a minion score the same) and "choose one"
-            # modes break at random, not by list order.
+        if rt in ("SELECT_UNIT", "SELECT_ENEMY", "SELECT_UNIT_OR_TOKEN", "SELECT_NUMBER") or (
+            _names_a_color(request)
+        ):
+            # Equal targets (a hero and a minion score the same), "choose one"
+            # modes and named colors break at random, not by list order (the
+            # first color, BLUE, was named 270 times in 270, 06/12).
             best = max(
                 opts, key=lambda o: (self.score_option(state, request, o), self._rng.random())
             )
@@ -878,7 +881,17 @@ class HeuristicAgent:
                 # swap with): helping beats skipping, which the -5 below made
                 # win (Tali, Snorri, sweep of 05/12).
                 return 1.0
-            return self._unit_score(state, option, team)
+            score = self._unit_score(state, option, team)
+            if (
+                score == 0.0
+                and state.get_unit(UnitID(str(option.id))) is None
+                and self._pick_closes_the_text(state, request, str(option.id))
+            ):
+                # A token (no team, so 0) that leaves the rest of the card
+                # nothing to do: Phantasmal Warrior drew an Illusion that
+                # reaches no hero and attacked nobody in 54 of 114 plays (06/12).
+                return -0.5
+            return score
 
         if rt in ("SELECT_HEX", "MOVEMENT_HEX", "FAST_TRAVEL_DESTINATION", "CHOOSE_RESPAWN_HEX"):
             team = self._acting_team(state, request)
@@ -910,6 +923,9 @@ class HeuristicAgent:
         if self._tried(request):
             return self._option_trials(state, request).get(str(option.id), 0.0)
 
+        if _names_a_color(request):
+            return _color_score(state, self._acting_team(state, request), str(option.id))
+
         if rt == "SELECT_NUMBER":
             if "raw" in option.metadata:
                 # A labelled "choose one" mode, not tried: its number is just
@@ -940,6 +956,26 @@ class HeuristicAgent:
 
         # Default: no preference between concrete options.
         return 0.0
+
+    def _pick_closes_the_text(
+        self, state: GameState, request: InputRequest, option_id: str
+    ) -> bool:
+        """At action time: whether picking ``option_id`` leaves the rest of the
+        card nothing to do (a mandatory step with nothing to choose), read on
+        copies of the steps waiting under the pending one, as planning reads
+        the whole text (``_walk_text``)."""
+        stack = state.execution_stack
+        key = getattr(stack[-1], "output_key", None) if stack else None
+        hero = state.get_hero(HeroID(str(request.player_id)))
+        card = state.get_performing_card(str(hero.id)) if hero is not None else None
+        if not key or hero is None or card is None:
+            return False
+        rest = [step.model_copy(deep=True) for step in reversed(stack[:-1])][:_PICK_LOOKAHEAD]
+        try:
+            ctx = {**state.execution_context, key: option_id}
+            return _walk_text(self, state, hero, card, rest, 0, ctx, None, None) is False
+        except Exception:  # ponytail: an engine error keeps the plain score, never a crash
+            return False
 
     def _tried(self, request: InputRequest) -> bool:
         """Choices whose options say nothing by themselves: a labelled "choose
@@ -2083,6 +2119,37 @@ def _upgrade_trial(
 
 # A tried option's own action rarely asks more than a few questions.
 _PLAY_OUT_STEPS = 30
+# Steps read past a pick: the rest of a card is a handful (then the turn's own).
+_PICK_LOOKAHEAD = 15
+_CARD_COLORS = frozenset({"BLUE", "GOLD", "GREEN", "RED", "SILVER"})
+
+
+def _names_a_color(request: InputRequest) -> bool:
+    """ "Name a card color" (NebKher's Imbue Doubt line)."""
+    return request.request_type.value == "SELECT_OPTION" and (
+        {str(o.id) for o in request.options} == _CARD_COLORS
+    )
+
+
+def _color_score(state: GameState, team: TeamColor, color: str) -> float:
+    """Enemy heroes who may still hold a card of ``color``: none of theirs
+    shows it face up among this turn's and this round's played cards or in the
+    discard pile, which every player sees."""
+    score = 0.0
+    for side, roster in state.teams.items():
+        if side == team:
+            continue
+        for enemy in roster.heroes:
+            shown = [enemy.current_turn_card, *enemy.played_cards, *enemy.discard_pile]
+            gone = {
+                c.color.value
+                for c in shown
+                if c is not None and not c.is_facedown and c.color is not None
+            }
+            score += color not in gone
+    return score
+
+
 # A zone closer to the fight (10 position points) is worth half a life, about
 # a plain minion with its coins: a mode that defeats something now still
 # edges one that only relocates (Gydion's Magic Missile over Expeditious Retreat).

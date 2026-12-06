@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v109 · 06/12** — Sexta rede (h3-b, 32 heróis): imitação 78,9% (81,1% sem os upgrades), quem ganha 74,2%; upgrade segue no acaso; degrau 2 começou no Mac com a h3-b (→ Treinos e resultados).
 - **v108 · 06/12** — Degrau 2 12% mais rápido, mesmos lances: o caro era traduzir a posição para a rede, não a rede (→ Velocidade).
 - **v107 · 06/12** — Corpo a corpo +4,0 x à distância −6,7 na força dos heróis (correlação −0,54); vira régua do ciclo (→ Força dos heróis).
 - **v106 · 06/12** — Decisões suas: Find Familiar copiada mostra as magias a quem copia (opção A, partidas não são mais puladas); onde parar fica para o aprendizado (→ Decisões do Jonathan).
@@ -527,6 +528,19 @@ A escolha de carta voltou a 72% (a mesma da h1-b): a queda da h2-a era treino cu
 | Total | 76,8% | 84,2% | **76,6%** |
 
 Com quase o dobro de heróis e dois terços das partidas, a h3-a fica no nível da h2-a, com a carta bem melhor (66,8% contra 53,3%). **Upgrade:** a conferência comum dá 30,9%, mas ela só conta acerto se a rede pegar a primeira das empatadas; contando qualquer uma das melhores, e só nos upgrades em que as opções diferem (4.285), a rede acerta 47,0% contra 42,5% do acaso. Quase nada ainda: o gabarito vem de uma rodada jogada por opção, ruidoso, e 37% dos upgrades empatam inteiros. Na arena (busca do bot de referência com a h3-a julgando onde a simulação para, 5 s por lance, 30 pares de lados trocados), 27 de 60: no nível do bot de referência, sem ganhar dele; para ganhar, é o degrau 2. Próximo: h3-b com 12.000 partidas e 16.000 passos (`runs/scripts/h3b_chain.sh`), como a h2-b.
+
+**Sexta rede (`h3-b-model`, 06/12 19h21) — degrau 1 com os 32 heróis:** 11.704 partidas da h3, 16.000 passos (a receita da h2-b), conferida nas mesmas 307 partidas separadas da h3-a. Quem ganha: 74,2% (h3-a 70,3%; h2-b 75,6% com 18 heróis). Digest `e4ddfcb5…`.
+
+| Tipo | h2-b (18 heróis) | h3-a | **h3-b** |
+|---|---|---|---|
+| Escolher a ação da carta | 98,3% | 97,3% | **98,3%** |
+| Escolher a carta (planejamento) | 72,4% | 66,8% | **70,0%** |
+| Escolher casa | 85,0% | 77,6% | **81,9%** |
+| Carta ou passar (defesa) | 96,2% | 90,7% | **91,3%** |
+| Casa de volta ao jogo | — | 46,5% | **56,4%** |
+| Total | 84,2% | 76,6% | **78,9%** |
+
+O total é menor que o da h2-b porque a prova é outra: 32 heróis em vez de 18 e os upgrades, que a h2 não tinha. Tirando os upgrades, a h3-b faz 81,1%. A escolha de carta e o acerto de quem ganha ficam perto da h2-b, com quase o dobro de heróis. **Upgrade:** contando qualquer uma das melhores, 46,3% contra 42,5% do acaso (h3-a 47,0%): mais partidas não ensinaram, o gabarito de uma rodada por opção é ruidoso demais. Fica para o degrau 2, em que a busca também julga o upgrade. A h3-b guia o degrau 2 desde 19h28 (Mac) e vai para a arena com os mesmos 60 confrontos da h3-a.
 
 **Leitura da primeira rede:** a tradução nova funcionou. A rede passou de abaixo do acaso para 52% na escolha de carta, e bate "sempre a 1ª" por 18 pontos no total. Mas o degrau 1 **ainda não está aprovado**: na escolha de carta e na defesa ela fica longe do teto (52% contra ~79%, 55% contra ~96%). A segunda rede (acima) respondeu: na escolha de carta faltavam partidas; na defesa, informação.
 

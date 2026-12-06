@@ -316,15 +316,21 @@ def encode_decision(
             raise ValueError(
                 f"unsupported non-branchable input request: {request.request_type.value}"
             )
+        # An explicit "SKIP" option beside can_skip is the same choice, offered
+        # twice for the screen's label (Razzle's "Keep all pieces"): the
+        # search keys collapse them, so it is the one SKIP candidate below.
+        options = [
+            option for option in request.options if not (request.can_skip and option.id == "SKIP")
+        ]
         card_fallback_ids = frozenset(
             option.id
-            for option in request.options
+            for option in options
             if state.get_card_for_hero(current_owner_id, option.id) is not None
             or (
                 request.request_type == InputRequestType.SELECT_CARD_OR_PASS and option.id == "PASS"
             )
         )
-        expected_keys = [_search_key(request.request_type, option) for option in request.options]
+        expected_keys = [_search_key(request.request_type, option) for option in options]
         candidates = [
             _input_candidate(
                 request.request_type,
@@ -333,7 +339,7 @@ def encode_decision(
                 card_fallback_ref=card_fallback_ref,
                 card_fallback_ids=card_fallback_ids,
             )
-            for option in request.options
+            for option in options
         ]
         if request.can_skip:
             expected_keys.append("SKIP")

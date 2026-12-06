@@ -523,3 +523,17 @@ def test_one_heros_upgrade_is_a_card_choice_over_its_own_deck() -> None:
     assert [c["target_ref"] for c in candidates] == [
         f"card:{hero_id}:deck:{card_id}" for card_id in offered
     ]
+
+
+def test_an_explicit_skip_option_beside_can_skip_is_the_one_skip_candidate() -> None:
+    """Razzle's piece removal offers "Keep all pieces" as an option with id
+    SKIP and can_skip too; the search keys fold them into one. Read as a unit,
+    it failed 11 of the first ~90 games of h3 (06/12)."""
+    state = _state()
+    request = _request(InputRequestType.SELECT_UNIT, ["hero_wasp"], can_skip=True)
+    request.options.append(InputOption(id="SKIP", text="Keep all pieces"))
+    decision = Decision("INPUT", request=request)
+    assert legal_keys(decision) == ["hero_wasp", "SKIP"]
+
+    candidates = json.loads(canonical_json_bytes(_encode(state, decision)))["candidates"]
+    assert [c["candidate_id"]["kind"] for c in candidates] == ["UNIT", "SKIP"]

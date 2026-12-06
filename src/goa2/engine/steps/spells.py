@@ -268,7 +268,15 @@ class RemovePreparedSpellsStep(GameStep):
                     "Find Familiar: remove up to three other prepared spells "
                     f"({len(self.removed_spell_ids)}/{self.max_removals})"
                 ),
-                options=[InputOption(id=spell.id, text=spell.name) for spell in eligible],
+                # The chooser sees the prepared spells even when they are not
+                # theirs (NebKher copying Find Familiar): house ruling of 06/12,
+                # "option A". The flag tells consumers the reveal is intended.
+                options=[
+                    InputOption(
+                        id=spell.id, text=spell.name, metadata={"revealed_to_chooser": True}
+                    )
+                    for spell in eligible
+                ],
                 can_skip=True,
             ),
         )

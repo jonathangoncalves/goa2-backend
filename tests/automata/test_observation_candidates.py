@@ -537,3 +537,19 @@ def test_an_explicit_skip_option_beside_can_skip_is_the_one_skip_candidate() -> 
 
     candidates = json.loads(canonical_json_bytes(_encode(state, decision)))["candidates"]
     assert [c["candidate_id"]["kind"] for c in candidates] == ["UNIT", "SKIP"]
+
+
+def test_a_hidden_card_revealed_to_the_chooser_keeps_its_identity() -> None:
+    """Find Familiar copied by NebKher lists Gydion's prepared spells to him
+    (ruling of 06/12); flagged by the engine, they encode on the decision
+    owner instead of failing closed (37 h3 games had been skipped). Unflagged
+    hidden cards still fail closed (test above)."""
+    state = _state()
+    arien = state.get_hero(HeroID("hero_arien"))
+    assert arien is not None
+    hidden = arien.hand[0].id
+    request = _request(InputRequestType.SELECT_CARD, [hidden])
+    request.options[0].metadata["revealed_to_chooser"] = True
+    encoded = json.loads(canonical_json_bytes(_encode(state, Decision("INPUT", request=request))))
+    (candidate,) = encoded["candidates"]
+    assert candidate["candidate_id"] == {"schema_version": 1, "kind": "CARD", "card_id": hidden}

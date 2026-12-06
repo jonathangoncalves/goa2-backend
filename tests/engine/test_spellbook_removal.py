@@ -120,3 +120,15 @@ def test_remove_prepared_spells_round_trips_while_waiting() -> None:
     assert resumed.input_request is not None
     assert resumed.input_request.player_id == "hero_caster"
     assert {option.id for option in resumed.input_request.options} == {"shield", "suggestion"}
+
+
+def test_prepared_spells_offered_to_another_chooser_are_marked_revealed() -> None:
+    """House ruling of 06/12 ("option A"): a hero copying Find Familiar sees
+    Gydion's prepared spells to choose; the options say so, so consumers that
+    guard hidden cards (the bots' encoder) accept them on purpose."""
+    state, gydion = _state()
+    _prepare(gydion, "shield", "suggestion")
+    push_steps(state, [RemovePreparedSpellsStep(caster_id="hero_caster", max_removals=3)])
+    request = process_stack(state).input_request
+    assert request is not None
+    assert all(o.metadata.get("revealed_to_chooser") is True for o in request.options)

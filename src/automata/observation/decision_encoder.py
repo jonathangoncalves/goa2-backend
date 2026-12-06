@@ -326,6 +326,10 @@ def encode_decision(
             option.id
             for option in options
             if state.get_card_for_hero(current_owner_id, option.id) is not None
+            # A hidden card the engine reveals to this chooser on purpose
+            # (another hero's prepared spells in Find Familiar, 06/12): any
+            # other hidden card still fails closed.
+            or option.metadata.get("revealed_to_chooser") is True
             or (
                 request.request_type == InputRequestType.SELECT_CARD_OR_PASS and option.id == "PASS"
             )

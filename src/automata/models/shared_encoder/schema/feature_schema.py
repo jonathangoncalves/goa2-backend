@@ -198,6 +198,22 @@ class RecordFeatureSchema(_Frozen):
         return self
 
     @cached_property
+    def numeric_plan(self) -> tuple[tuple[str, int, float, NumericFeature], ...]:
+        """(source, fast case, missing value, feature) per numeric column: the
+        vectorizer inlines the common cases (06/12, ~12% of a search leaf went
+        to one call per value); code 3 always takes the full path."""
+        codes = {"BOOLEAN": 0, "INTEGER": 1, "FLOAT": 2}
+        return tuple(
+            (
+                item.source,
+                codes[item.dtype] if item.policy == "DIRECT" else 3,
+                float(item.default),
+                item,
+            )
+            for item in self.numeric
+        )
+
+    @cached_property
     def declared_sources(self) -> frozenset[str]:
         """Every source field this record declares (vectorize checks per record)."""
         return frozenset(
@@ -978,14 +994,28 @@ class TensorFeatureSchema(_Frozen):
         *,
         training: bool,
     ) -> tuple[tuple[float, ...], tuple[bool, ...], tuple[int, ...]]:
-        if training:
+        if training and not schema.declared_sources.issuperset(values):
             unknown = set(values) - schema.declared_sources
-            if unknown:
-                raise ValueError(f"undeclared {schema.kind} fields: {sorted(unknown)!r}")
+            raise ValueError(f"undeclared {schema.kind} fields: {sorted(unknown)!r}")
         numeric_values: list[float] = []
         numeric_valid: list[bool] = []
-        for numeric_feature in schema.numeric:
-            raw = values.get(numeric_feature.source)
+        # The common cases inline, with _numeric's results; anything else
+        # (lists, wrong types, non-finite) goes through _numeric and its errors.
+        for source, code, missing, numeric_feature in schema.numeric_plan:
+            raw = values.get(source)
+            if raw is None:
+                numeric_values.append(missing)
+                numeric_valid.append(False)
+                continue
+            kind = type(raw)
+            if (code == 1 and kind is int) or (code == 0 and kind is bool):
+                numeric_values.append(float(raw))
+                numeric_valid.append(True)
+                continue
+            if code == 2 and kind is float and math.isfinite(raw):
+                numeric_values.append(raw)
+                numeric_valid.append(True)
+                continue
             value, valid = TensorFeatureSchema._numeric(numeric_feature, raw)
             numeric_values.append(value)
             numeric_valid.append(valid)
@@ -995,11 +1025,15 @@ class TensorFeatureSchema(_Frozen):
             )
             numeric_values.extend(hashed)
             numeric_valid.extend(True for _ in hashed)
-        categorical_values = tuple(
-            TensorFeatureSchema._categorical(feature, values.get(feature.source))
-            for feature in schema.categorical
-        )
-        return tuple(numeric_values), tuple(numeric_valid), categorical_values
+        categorical_values: list[int] = []
+        for feature in schema.categorical:
+            raw = values.get(feature.source)
+            categorical_values.append(
+                feature.index_of.get(raw, 1)
+                if type(raw) is str
+                else TensorFeatureSchema._categorical(feature, raw)
+            )
+        return tuple(numeric_values), tuple(numeric_valid), tuple(categorical_values)
 
     @staticmethod
     def _numeric(feature: NumericFeature, raw: object) -> tuple[float, bool]:

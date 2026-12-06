@@ -625,16 +625,17 @@ def collate_stable_values(
     vectorized: list[VectorizedStableValue] = []
     for observation in observations:
         if isinstance(observation, StableValueObservation):
+            # Vectorized here from the pinned schema: its layout holds by
+            # construction, and re-checking it value by value was ~20% of a
+            # search leaf (06/12). Float32 range is checked on the batch below.
             vectorized.append(schema.vectorize(observation))
         elif isinstance(observation, VectorizedStableValue):
+            _validate_stable_value(observation, schema)  # cached or caller-supplied
             vectorized.append(observation)
         else:
             raise TypeError(
-                "stable value batch items must be StableValueObservation or "
-                "VectorizedStableValue"
+                "stable value batch items must be StableValueObservation or VectorizedStableValue"
             )
-    for item in vectorized:
-        _validate_stable_value(item, schema)
     graph, _ = _collate_graphs(
         vectorized,
         token_schemas=schema.tokens,
@@ -651,6 +652,9 @@ def collate_stable_values(
         value_context.categorical[batch_index, 0] = torch.tensor(
             context.categorical, dtype=torch.int64
         )
+    tables = (*graph.tokens.values(), *graph.relationships.values(), value_context)
+    if not all(bool(torch.isfinite(table.numeric).all()) for table in tables):
+        raise ValueError("stable value numeric values must be finite and representable as float32")
     return StableValueBatch(
         graph=graph,
         value_context=value_context,

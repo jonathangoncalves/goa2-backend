@@ -13,6 +13,7 @@ Priorities, roughly:
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -1718,10 +1719,62 @@ def _walk_text(
     # Read to the end: a skill whose every step stayed off ("If you are
     # adjacent to terrain", "If enraged") does nothing here. Tigerclaw's Blend
     # Into Shadows away from terrain played as a skill in 141 of 310 plays.
-    return reach is not None or card.current_primary_action not in (
+    if reach is not None or card.current_primary_action not in (
         ActionType.SKILL,
         ActionType.DEFENSE_SKILL,
-    )
+    ):
+        return True
+    return _enemies_may_open(state, hero, card)
+
+
+def _enraged(state: GameState, hero: Hero, card: Card) -> bool:
+    from goa2.scripts.ursafar_effects import is_enraged
+
+    return is_enraged(state, hero)
+
+
+def _rune_active(state: GameState, hero: Hero, card: Card) -> bool:
+    from goa2.scripts.snorri_effects import active_runes
+
+    return bool(active_runes(state, card, {}))
+
+
+# Skills whose condition hangs on enemy heroes, who act and move before this
+# hero does: read off now, they may well be on by its turn (Jonathan's choice,
+# 06/12; read "now", Dodger lost ~6 points and Whisper ~4). The value is the
+# hero's own part of the condition, which no enemy changes. Conditions on the
+# hero itself, its allies or minions stay read as they are now.
+_ENEMY_CONDITION_SKILLS: dict[str, Callable[[GameState, Hero, Card], bool] | None] = {
+    "death_seeker": None,  # an enemy hero in radius with a discarded card
+    "death_trap": None,  # an enemy hero beside an empty spawn point
+    "dark_ritual": None,  # empty spawn points: minions the enemies defeat
+    "darker_ritual": None,
+    "darkest_ritual": None,
+    "necromancy": None,  # a friendly minion the enemies defeated
+    "necromastery": None,
+    "make_a_stand": None,  # two enemy heroes in radius
+    "hold_ground": None,
+    "battle_ready": None,
+    "close_support": None,  # an enemy hero beside a friendly minion
+    "covering_fire": None,
+    "decoy": None,  # an enemy hero beside 3+ obstacles (or a minion in radius)
+    "true_grit": None,
+    "die_hard": None,
+    "devoted_followers": None,  # an enemy unit beside the hero
+    "time_capsule": None,  # cards discarded this turn, by enemy attacks
+    "sniff_out": _enraged,  # if enraged, an enemy hero in range
+    "eyes_on_the_prey": _enraged,
+    "apex_predator": _enraged,
+    "runetrap": _rune_active,  # if a rune is active, an enemy hero in radius
+    "runebomb": _rune_active,
+}
+
+
+def _enemies_may_open(state: GameState, hero: Hero, card: Card) -> bool:
+    if card.id not in _ENEMY_CONDITION_SKILLS:
+        return False
+    own = _ENEMY_CONDITION_SKILLS[card.id]
+    return own is None or own(state, hero, card)
 
 
 # What a skill step can change, cheapest to compare first (a change usually

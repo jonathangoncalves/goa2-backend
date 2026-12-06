@@ -1388,3 +1388,22 @@ def test_ending_where_an_enemy_still_to_act_can_kill_you_costs_half_a_zone() -> 
     assert apart - beside == pytest.approx(5.0 - 0.1)  # the penalty, less one hex of approach
     misa.hand = [hero_card("Ursafar", "angry_roar")]  # defense 4 holds the attack of 4
     assert heuristic_module._threats(state, misa) == []  # a card that blocks it: no threat
+
+
+def test_a_skill_waiting_on_enemy_heroes_reads_open() -> None:
+    """Enemy heroes act and move before this hero does: a condition on them
+    that fails now may hold by its turn (Jonathan's choice, 06/12). Read "now",
+    Dodger lost ~6 points. The hero's own part still counts: Sniff Out needs
+    Ursafar enraged, which no enemy gives him."""
+    from automata.runtime.effects import register_all_effects
+    from tests.engine.effects.builders import hero_card
+
+    register_all_effects()
+    state = GameSetup.create_game(DEFAULT_MAP, ["Dodger"], ["Ursafar"], game_type="LONG", seed=1)
+    agent = HeuristicAgent(seed=0)
+    dodger = state.get_hero(HeroID("hero_dodger"))
+    ursafar = state.get_hero(HeroID("hero_ursafar"))
+    assert dodger is not None and ursafar is not None
+    # Far apart in their bases: nobody in radius, no condition holds now.
+    assert heuristic_module._text_open(agent, state, dodger, hero_card("Dodger", "death_trap"))
+    assert not heuristic_module._text_open(agent, state, ursafar, hero_card("Ursafar", "sniff_out"))

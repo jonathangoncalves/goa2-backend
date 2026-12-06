@@ -246,6 +246,11 @@ def test_exact_gen1_parent_drives_policy_and_stable_value_inference(
     terminal_card: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from automata.runtime.effects import register_all_effects
+
+    # The artifact's hero scope and the one generation requires must read the
+    # same registry; run alone (one xdist worker), this test saw them differ.
+    register_all_effects()
     decision_schema = TensorFeatureSchema.current()
     value_schema = StableValueTensorSchema.current()
     with torch.random.fork_rng(devices=[]):
@@ -700,3 +705,54 @@ def test_generation_models_reject_duplicate_or_non_strict_rosters_and_limits() -
         )
     with pytest.raises(ValueError, match="positive"):
         replace(_config(), max_steps=0)
+
+
+def test_search_games_try_upgrades_and_record_them_as_lessons(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Every choice is strategy (Jonathan, 05/12): the search does not branch on
+    upgrades, so in games with search (degrau 2) its bots choose them by trying
+    the next round, like the live bot, and each choice is a lesson whose target
+    is the trial's scores, beside the move list."""
+    from automata.harness.game_runner import run_game
+    from automata.runtime.effects import register_all_effects
+    from automata.training import native_generation as ng
+    from automata.training.native_npz import NpzGameRecorder
+
+    register_all_effects()
+    game = ng.NativeGenerationGame(
+        world_seed=81,
+        seed_purpose="training",
+        map_id="forgotten_island",
+        game_type="LONG",
+        red_composition=("Brogan", "Wasp"),
+        blue_composition=("Arien", "Garrus"),
+    )
+    config = _config(max_steps=100_000, max_rounds=2)
+    recorder = NpzGameRecorder(tmp_path / "g", game=ng._game_identity(game, config))
+    upgrade_rows: list[list[float]] = []
+    record = recorder.record_policy_probabilities
+
+    def spy(observation, probabilities):  # type: ignore[no-untyped-def]
+        if observation.input_request_type == "UPGRADE_PHASE":
+            upgrade_rows.append(list(probabilities))
+        record(observation, probabilities)
+
+    monkeypatch.setattr(recorder, "record_policy_probabilities", spy)
+    agents = ng._build_agents(game, config, recorder, None)
+    assert all(agent._decision_policy._try_upgrades for agent in agents.values())
+    observer = ng._HeuristicChoiceRecorder(recorder, agents, picks=False)
+    run_game(
+        list(game.red_composition),
+        list(game.blue_composition),
+        agents,
+        map_path=str(ng._validate_game_scope(game, config)),
+        game_type="LONG",
+        seed=game.world_seed,
+        max_rounds=2,
+        decision_observer=observer,
+    )
+    tried = [
+        m for m in observer._moves if m[0] == "INPUT" and m[2] == "UPGRADE_PHASE" and len(m) == 5
+    ]
+    assert tried and len(upgrade_rows) == len(tried)
+    assert all(abs(sum(row) - 1.0) < 1e-6 for row in upgrade_rows)
+    assert any(m[0] == "PLANNING" for m in observer._moves)  # the move list is kept too

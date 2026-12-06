@@ -682,6 +682,11 @@ def _build_agents(
             leaf_evaluator=leaf,
             prior=prior,
             strategy=played,
+            # The search does not branch on upgrades: they are chosen by
+            # trying the next round, as the live bot does, and recorded as
+            # lessons (_HeuristicChoiceRecorder, picks=False). Every choice is
+            # strategy (Jonathan, 05/12).
+            decision_policy=HeuristicAgent(environment_seed, live_hints=True, try_upgrades=True),
         )
         for hero_id in _hero_ids(composition):
             agents[hero_id] = agent
@@ -814,6 +819,7 @@ def generate_npz_game(
             max_steps=validated_config.max_steps,
             max_rounds=validated_config.max_rounds,
             boundary_observer=recorder,
+            decision_observer=_HeuristicChoiceRecorder(recorder, agents, picks=False),
         )
     except BaseException:
         recorder.abandon()
@@ -827,10 +833,19 @@ class _HeuristicChoiceRecorder:
     any search. A decision observer of ``run_game``; it reports before the npz
     recorder publishes."""
 
-    def __init__(self, recorder: NpzGameRecorder, agents: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        recorder: NpzGameRecorder,
+        agents: Mapping[str, Any] | None = None,
+        *,
+        picks: bool = True,
+    ) -> None:
+        """``picks=False`` (games with search, whose roots record themselves):
+        only the move list and the upgrade lessons."""
         self._recorder = recorder
         self._agents = dict(agents or {})
         self._moves: list[list[Any]] = []
+        self._picks = picks
 
     def record_decision(self, state: GameState, decision: BotDecision) -> None:
         hero = state.get_hero(decision.hero_id)
@@ -841,7 +856,7 @@ class _HeuristicChoiceRecorder:
             assert plan is not None
             chosen: Key = plan.card.id if plan.kind is PlanningKind.COMMIT and plan.card else None
             self._moves.append(["PLANNING", str(hero.id), plan.kind.value, chosen])
-            if plan.kind is PlanningKind.PASS:
+            if plan.kind is PlanningKind.PASS or not self._picks:
                 return
             descriptor = DecisionDescriptor(
                 "CARD",
@@ -857,7 +872,7 @@ class _HeuristicChoiceRecorder:
             if request.request_type is InputRequestType.UPGRADE_PHASE:
                 self._record_upgrade(state, decision, request)
                 return
-            if not request.options or request.request_type in _NOT_BRANCHABLE:
+            if not self._picks or not request.options or request.request_type in _NOT_BRANCHABLE:
                 return
             chosen = action_key(decision.selection)
             descriptor = DecisionDescriptor("INPUT", request=request)
@@ -885,7 +900,10 @@ class _HeuristicChoiceRecorder:
         opponent, and its own view would show the wrong deck. A drawn upgrade
         (no trial) is not recorded: a draw is no preference to learn."""
         agent = self._agents.get(str(decision.hero_id))
-        scored = getattr(agent, "upgrade_scores", None)
+        # A search bot's upgrades are its decision policy's (_build_agents).
+        scored = getattr(agent, "upgrade_scores", None) or getattr(
+            getattr(agent, "_decision_policy", None), "upgrade_scores", None
+        )
         selection = decision.selection
         if not isinstance(selection, dict) or scored is None:
             return

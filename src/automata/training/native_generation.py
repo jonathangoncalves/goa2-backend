@@ -21,8 +21,8 @@ from automata.harness.game_runner import RunResult, run_game
 from automata.models.shared_encoder.gen1_runtime import Gen1SharedEncoderRuntime
 from automata.observation import encode_decision
 from automata.runtime.driver import BotDecision, DecisionKind
-from automata.search.config import SearchConfig
-from automata.search.continuation import PriorSamplingContinuationPolicy
+from automata.search.config import PROD_EVIDENCE_Z, SearchConfig
+from automata.search.continuation import AgentContinuationPolicy, PriorSamplingContinuationPolicy
 from automata.search.contracts import ContinuationPolicy, CutoffUnit, LeafMode, SearchPolicy
 from automata.search.heuristic import HeuristicLeafEvaluator, HeuristicPrior
 from automata.search.ismcts.engine import legal_keys
@@ -32,7 +32,7 @@ from automata.search.ismcts.strategy import (
     StrategyResult,
     VisitSamplingStrategy,
 )
-from automata.search.learned import LearnedSearchPolicy, LearnedStableValueEvaluator
+from automata.search.learned import HybridLeaf, LearnedSearchPolicy, LearnedStableValueEvaluator
 from automata.search.node import Key, action_key
 from automata.search.root import RootTarget
 from automata.training.move_value_teacher import (
@@ -233,6 +233,9 @@ class NativeGenerationConfig:
     # Sample moves at visit_temperature only up to this round, then play the
     # most robust move (AlphaZero samples only the opening). None: every round.
     explore_rounds: int | None = None
+    # HYBRID (07/12): degrau 2 played by the arena's hybrid instead of the
+    # net-guided search, which lost to the rule of thumb (52 of 120).
+    generator: Literal["SEARCH", "HYBRID"] = "SEARCH"
 
     def __post_init__(self) -> None:
         _validate_generation_config(self)
@@ -266,6 +269,8 @@ class NativeGenerationConfig:
                     ),
                 },
                 "seed_derivation": _SEED_RECIPE,
+                # Only when set, so earlier generator ids stay the same.
+                **({"generator": validated.generator} if validated.generator != "SEARCH" else {}),
                 "random_stream_namespace": validated.random_stream_namespace,
                 "max_steps": validated.max_steps,
                 "max_rounds": validated.max_rounds,
@@ -291,6 +296,10 @@ def _validate_generation_config(config: object) -> NativeGenerationConfig:
         required=config.teacher_kind == "GEN1_PARENT",
     )
     search = _validate_search_config(config.search_config)
+    if config.generator not in {"SEARCH", "HYBRID"}:
+        raise ValueError("unknown native generator")
+    if config.generator == "HYBRID" and config.teacher_kind != "GEN1_PARENT":
+        raise ValueError("HYBRID generation needs a GEN1_PARENT net to judge the rollouts")
     if config.teacher_kind == "GEN1_PARENT" and not search.use_prior:
         raise ValueError("GEN1_PARENT generation requires search_config.use_prior=True")
     if not isinstance(config.split_config, NativeSplitConfig):
@@ -336,6 +345,7 @@ def _validated_config_copy(
     object.__setattr__(result, "max_steps", max_steps)
     object.__setattr__(result, "max_rounds", config.max_rounds)
     object.__setattr__(result, "explore_rounds", config.explore_rounds)
+    object.__setattr__(result, "generator", config.generator)
     return result
 
 
@@ -491,9 +501,14 @@ class _PlayedRootRecorder:
         delegate: SearchStrategy,
         recorder: NativeDatasetRecorder | NpzGameRecorder,
         teacher: MoveValueTeacher | None = None,
+        *,
+        played_move: bool = False,
     ) -> None:
         self._delegate = delegate
         self._recorder = recorder
+        # The hybrid's answer key is the move it plays: its visits are spread
+        # by UCB, and the evidence rule (not the visit count) picks the move.
+        self._played_move = played_move
         # With a teacher, only the roots it scores get a policy row, and the
         # row is its move-value target instead of the cheap search's visits.
         self._teacher = teacher
@@ -548,6 +563,15 @@ class _PlayedRootRecorder:
             perspective_team=perspective_team.value,
         )
         target = search_policy_target_from_result(result, observation.candidates)
+        if self._played_move:
+            target = SearchPolicyTarget(
+                actions=tuple(
+                    action.model_copy(
+                        update={"improved_probability": float(i == result.selected_index)}
+                    )
+                    for i, action in enumerate(target.actions)
+                )
+            )
         if self._teacher is not None:
             improved = self._teacher.target(state, perspective_team, root_target, legal)
             if improved is None:
@@ -647,6 +671,12 @@ def _build_agents(
             stream=cast(NativeSeedStream, f"{side}_ENVIRONMENT"),
         )
         search_config = replace(config.search_config, seed=search_seed)
+        if config.generator == "HYBRID":
+            assert runtime is not None
+            agent = _hybrid_agent(search_config, environment_seed, runtime, recorder)
+            for hero_id in _hero_ids(composition):
+                agents[hero_id] = agent
+            continue
         environment = HeuristicAgent(environment_seed)
         prior: SearchPolicy
         continuation: ContinuationPolicy | HeuristicAgent
@@ -691,6 +721,40 @@ def _build_agents(
         for hero_id in _hero_ids(composition):
             agents[hero_id] = agent
     return agents
+
+
+def _hybrid_agent(
+    search_config: SearchConfig,
+    seed: int,
+    runtime: Gen1SharedEncoderRuntime,
+    recorder: NativeDatasetRecorder | NpzGameRecorder,
+) -> ISMCTSAgent:
+    """The arena's hybrid (gen1_arena --mode hybrid; 35 of 60 against the
+    reference bot with h3-b, 06/12): today's search, the rule of thumb
+    suggesting and rolling out 2 rounds, its move kept unless the search has
+    evidence against it, and the net judging where the rollout stops."""
+    config = replace(search_config, leaf_mode=LeafMode.BOUNDED_CONTINUATION, cutoff_limit=2)
+    policy = HeuristicAgent(seed, live_hints=True)
+    prior = HeuristicPrior(policy)
+    continuation = AgentContinuationPolicy(policy)
+    leaf = HybridLeaf(runtime, HeuristicAgent(seed, live_hints=True))
+    strategy = ISMCTSStrategy(
+        environment_policy=policy,
+        config=config,
+        prior=prior,
+        leaf_evaluator=leaf,
+        continuation_policy=continuation,
+        evidence_z=PROD_EVIDENCE_Z,
+    )
+    return ISMCTSAgent(
+        config,
+        environment_policy=policy,
+        continuation_policy=continuation,
+        leaf_evaluator=leaf,
+        prior=prior,
+        strategy=_PlayedRootRecorder(strategy, recorder, played_move=True),
+        decision_policy=HeuristicAgent(seed, live_hints=True, try_upgrades=True),
+    )
 
 
 def generate_native_game(

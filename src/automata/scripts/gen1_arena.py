@@ -36,7 +36,7 @@ from automata.search.learned import HybridLeaf
 def _gen1_agent(seed: int, runtime: Any, *, iterations: int, seconds: float | None) -> Any:
     from automata.agents.heuristic_agent import HeuristicAgent
     from automata.agents.ismcts_agent import ISMCTSAgent
-    from automata.search.config import SearchConfig
+    from automata.search.config import SearchConfig, with_learned_root
     from automata.search.continuation import PriorSamplingContinuationPolicy
     from automata.search.contracts import LeafMode
     from automata.search.ismcts.strategy import ISMCTSStrategy
@@ -46,11 +46,13 @@ def _gen1_agent(seed: int, runtime: Any, *, iterations: int, seconds: float | No
     prior = LearnedSearchPolicy(runtime)
     continuation = PriorSamplingContinuationPolicy(prior)
     leaf: Any = LearnedStableValueEvaluator(runtime)  # a stable-value leaf, as in generation
-    config = SearchConfig(
-        iterations=iterations,
-        decision_timeout_seconds=seconds,
-        seed=seed,
-        leaf_mode=LeafMode.STABLE_TRANSITION,
+    config = with_learned_root(
+        SearchConfig(
+            iterations=iterations,
+            decision_timeout_seconds=seconds,
+            seed=seed,
+            leaf_mode=LeafMode.STABLE_TRANSITION,
+        )
     )
     strategy = ISMCTSStrategy(
         environment_policy=environment,

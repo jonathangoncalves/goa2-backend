@@ -13,7 +13,7 @@ from automata.agents.contracts import Agent
 from goa2.domain.models import TeamColor
 from goa2.domain.state import GameState
 
-from ..config import SearchConfig
+from ..config import SearchConfig, with_learned_root
 from ..continuation import AgentContinuationPolicy, as_continuation_policy
 from ..contracts import ContinuationPolicy, LeafEvaluator, SearchPolicy
 from ..node import Key
@@ -148,6 +148,15 @@ class VisitSamplingStrategy:
         return StrategyResult(legal, selected_index, search_result=statistics)
 
 
+def _learned(prior: SearchPolicy | None) -> bool:
+    from ..fallback import FallbackSearchPolicy
+    from ..learned import LearnedSearchPolicy
+
+    if isinstance(prior, FallbackSearchPolicy):
+        prior = prior._primary
+    return isinstance(prior, LearnedSearchPolicy)
+
+
 class ISMCTSStrategy:
     strategy_id = "ismcts"
 
@@ -166,6 +175,10 @@ class ISMCTSStrategy:
     ) -> None:
         """``evidence_z``: see ``choose_root_action``; ``None`` plays the
         search's robust child."""
+        if _learned(prior) and not (config.root_puct_c or config.puct_c):
+            # With no PUCT weight a learned prior only orders expansion and the
+            # search ignores it (degrau 2's games of 06-07/12): no caller gets that.
+            config = with_learned_root(config)
         self._evidence_z = evidence_z
         self._environment_policy = environment_policy
         self._config = config

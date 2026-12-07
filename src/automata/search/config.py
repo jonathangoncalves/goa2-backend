@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from .contracts import CutoffUnit, LeafMode
@@ -256,6 +256,22 @@ def _strict_enum(
     except ValueError as exc:
         choices = ", ".join(item.value for item in enum_type)
         raise ValueError(f"search-config field {field!r} must be one of: {choices}") from exc
+
+
+def with_learned_root(config: SearchConfig) -> SearchConfig:
+    """The root schedule every search guided by a learned prior needs.
+
+    Without a PUCT weight the prior only orders expansion; plain UCB then
+    spreads the visits evenly and, with values nearly tied, the most-visited
+    child is whichever was listed first. Degrau 2's games of 06-07/12 were
+    played that way, close to random among the net's top five.
+    """
+    return replace(
+        config,
+        root_puct_c=LEARNED_ROOT_PUCT_C,
+        root_widening_c=LEARNED_ROOT_WIDENING_C,
+        root_widening_alpha=LEARNED_ROOT_WIDENING_ALPHA,
+    )
 
 
 def parse_learned_lh_search_config(

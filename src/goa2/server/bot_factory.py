@@ -13,13 +13,7 @@ from automata.agents.contracts import Agent
 from automata.agents.heuristic_agent import HeuristicAgent
 from automata.agents.ismcts_agent import ISMCTSAgent
 from automata.agents.random_agent import RandomAgent
-from automata.search.config import (
-    LEARNED_ROOT_PUCT_C,
-    LEARNED_ROOT_WIDENING_ALPHA,
-    LEARNED_ROOT_WIDENING_C,
-    PROD_EVIDENCE_Z,
-    SearchConfig,
-)
+from automata.search.config import PROD_EVIDENCE_Z, SearchConfig, with_learned_root
 from automata.search.continuation import (
     AgentContinuationPolicy,
     PriorSamplingContinuationPolicy,
@@ -185,10 +179,9 @@ def agent_for_spec(
                 if settings.leaf_mode == "immediate"
                 else LeafMode.BOUNDED_CONTINUATION
             ),
-            root_puct_c=LEARNED_ROOT_PUCT_C if learned_root else None,
-            root_widening_c=LEARNED_ROOT_WIDENING_C if learned_root else None,
-            root_widening_alpha=LEARNED_ROOT_WIDENING_ALPHA if learned_root else None,
         )
+        if learned_root:
+            config = with_learned_root(config)
         continuation = (
             PriorSamplingContinuationPolicy(prior)
             if settings.policy_source == "learned"

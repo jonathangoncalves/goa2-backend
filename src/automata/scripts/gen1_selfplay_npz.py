@@ -35,7 +35,7 @@ from automata.scripts.run_native_pool import (
     VALIDATION_SEEDS,
     _source_identity,
 )
-from automata.search.config import SearchConfig
+from automata.search.config import SearchConfig, with_learned_root
 from automata.search.contracts import LeafMode
 from automata.training.move_value_teacher import MoveValueTeacherSpec
 from automata.training.native_generation import (
@@ -140,6 +140,12 @@ def main() -> None:
     )
     parser.add_argument("--namespace", default="gen1-npz-v1")
     parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="degrau 2 by the arena's hybrid (rule-of-thumb search and 2-round rollout, the "
+        "parent net judging where it stops); policy rows = the move it plays",
+    )
+    parser.add_argument(
         "--heuristic",
         action="store_true",
         help="degrau 1: heuristic vs heuristic, policy rows = the heuristic's pick, no search",
@@ -190,8 +196,8 @@ def main() -> None:
         dirty_tree_hash=dirty,
         teacher_kind="GEN1_PARENT" if args.parent else "HEURISTIC_BOOTSTRAP",
         source_model_digest=args.parent_digest,
-        search_config=SearchConfig(
-            iterations=args.iterations, leaf_mode=LeafMode.STABLE_TRANSITION
+        search_config=with_learned_root(
+            SearchConfig(iterations=args.iterations, leaf_mode=LeafMode.STABLE_TRANSITION)
         ),
         split_config=split,
         random_stream_namespace=args.namespace,
@@ -199,6 +205,7 @@ def main() -> None:
         max_steps=50_000,
         max_rounds=args.max_rounds,
         explore_rounds=args.explore_rounds or None,
+        generator="HYBRID" if args.hybrid else "SEARCH",
     )
     jobs: list[_Job] = [
         (game, config, directory, args.parent, teacher, args.heuristic)

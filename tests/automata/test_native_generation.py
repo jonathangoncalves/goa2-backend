@@ -756,3 +756,14 @@ def test_search_games_try_upgrades_and_record_them_as_lessons(tmp_path: Path, mo
     assert tried and len(upgrade_rows) == len(tried)
     assert all(abs(sum(row) - 1.0) < 1e-6 for row in upgrade_rows)
     assert any(m[0] == "PLANNING" for m in observer._moves)  # the move list is kept too
+
+
+def test_hybrid_generator_needs_a_parent_net_and_keeps_old_ids():
+    with pytest.raises(ValueError, match="HYBRID generation needs a GEN1_PARENT"):
+        _config(generator="HYBRID")
+    parent = {"teacher_kind": "GEN1_PARENT", "source_model_digest": "a" * 64}
+
+    search, hybrid = _config(**parent), _config(**parent, generator="HYBRID")
+
+    assert search.generator_config_id == _config(**parent, generator="SEARCH").generator_config_id
+    assert hybrid.generator_config_id != search.generator_config_id

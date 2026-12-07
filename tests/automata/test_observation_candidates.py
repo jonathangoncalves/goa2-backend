@@ -12,6 +12,7 @@ import pytest
 
 from automata.decision import DecisionDescriptor as Decision
 from automata.models.contracts import DecisionObservation, canonical_json_bytes, from_canonical_json
+from automata.observation.decision_encoder import legal_keys_for_decision
 from automata.search.ismcts.engine import legal_keys
 from goa2.domain.hex import Hex
 from goa2.domain.input import InputOption, InputRequest, InputRequestType
@@ -534,6 +535,9 @@ def test_an_explicit_skip_option_beside_can_skip_is_the_one_skip_candidate() -> 
     request.options.append(InputOption(id="SKIP", text="Keep all pieces"))
     decision = Decision("INPUT", request=request)
     assert legal_keys(decision) == ["hero_wasp", "SKIP"]
+    # The learned policy's canonical keys too: with both SKIPs they failed ~11%
+    # of Razzle's degrau 2 games ("caller actions must contain ...", 06/12).
+    assert legal_keys_for_decision(decision) == ["hero_wasp", "SKIP"]
 
     candidates = json.loads(canonical_json_bytes(_encode(state, decision)))["candidates"]
     assert [c["candidate_id"]["kind"] for c in candidates] == ["UNIT", "SKIP"]

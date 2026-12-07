@@ -25,7 +25,7 @@ from automata.models.contracts import (
     Viewer,
 )
 from automata.search.contracts import SearchContext
-from goa2.domain.input import InputOption, InputRequestType, selection_value
+from goa2.domain.input import InputOption, InputRequest, InputRequestType, selection_value
 from goa2.domain.state import GameState
 
 from .graph.encoder import encode_snapshot
@@ -100,6 +100,15 @@ def _number(option: InputOption) -> int | float:
     if not math.isfinite(float(value)):
         raise ValueError("number candidate must be finite")
     return value
+
+
+def _branch_options(request: InputRequest) -> list[InputOption]:
+    """The options that branch, without an explicit "SKIP" beside can_skip: it
+    is the same choice offered twice for the screen's label (Razzle's "Keep all
+    pieces"), and the one SKIP is appended after them. The encoder and the
+    search's canonical keys both read options through here (06/12: the keys
+    alone kept both SKIPs and ~11% of Razzle's degrau 2 games failed)."""
+    return [option for option in request.options if not (request.can_skip and option.id == "SKIP")]
 
 
 def _search_key(request_type: InputRequestType, option: InputOption) -> Hashable:
@@ -316,12 +325,7 @@ def encode_decision(
             raise ValueError(
                 f"unsupported non-branchable input request: {request.request_type.value}"
             )
-        # An explicit "SKIP" option beside can_skip is the same choice, offered
-        # twice for the screen's label (Razzle's "Keep all pieces"): the
-        # search keys collapse them, so it is the one SKIP candidate below.
-        options = [
-            option for option in request.options if not (request.can_skip and option.id == "SKIP")
-        ]
+        options = _branch_options(request)
         card_fallback_ids = frozenset(
             option.id
             for option in options
@@ -406,7 +410,7 @@ def legal_keys_for_decision(decision: DecisionDescriptor) -> list[Any]:
             raise ValueError("INPUT decision requires a request")
         keys = [
             _search_key(decision.request.request_type, option)
-            for option in decision.request.options
+            for option in _branch_options(decision.request)
         ]
         if decision.request.can_skip:
             keys.append("SKIP")

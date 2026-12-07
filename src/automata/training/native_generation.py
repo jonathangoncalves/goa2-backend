@@ -25,7 +25,7 @@ from automata.search.config import PROD_EVIDENCE_Z, SearchConfig
 from automata.search.continuation import AgentContinuationPolicy, PriorSamplingContinuationPolicy
 from automata.search.contracts import ContinuationPolicy, CutoffUnit, LeafMode, SearchPolicy
 from automata.search.heuristic import HeuristicLeafEvaluator, HeuristicPrior
-from automata.search.ismcts.engine import legal_keys
+from automata.search.ismcts.engine import EVIDENCE_MIN_VISITS, legal_keys
 from automata.search.ismcts.strategy import (
     ISMCTSStrategy,
     SearchStrategy,
@@ -54,7 +54,11 @@ from automata.training.native_receipts import (
 )
 from automata.training.native_recorder import NativeDatasetRecorder
 from automata.training.native_splits import NativeSplitConfig, native_seed_purpose
-from automata.training.search_targets import SearchPolicyTarget, search_policy_target_from_result
+from automata.training.search_targets import (
+    SearchActionTarget,
+    SearchPolicyTarget,
+    search_policy_target_from_result,
+)
 from goa2.data.heroes import HeroRegistry
 from goa2.domain.input import InputRequestType
 from goa2.domain.models import TeamColor
@@ -562,16 +566,23 @@ class _PlayedRootRecorder:
             decision_owner_hero_id=owner.id,
             perspective_team=perspective_team.value,
         )
-        target = search_policy_target_from_result(result, observation.candidates)
         if self._played_move:
+            # Built here, not from the visits: a root the prior settled has none.
             target = SearchPolicyTarget(
                 actions=tuple(
-                    action.model_copy(
-                        update={"improved_probability": float(i == result.selected_index)}
+                    SearchActionTarget(
+                        candidate=candidate,
+                        sample_count=0,
+                        mean_value=0.0,
+                        value_variance=0.0,
+                        improved_probability=float(i == result.selected_index),
+                        selected=i == result.selected_index,
                     )
-                    for i, action in enumerate(target.actions)
+                    for i, candidate in enumerate(observation.candidates)
                 )
             )
+        else:
+            target = search_policy_target_from_result(result, observation.candidates)
         if self._teacher is not None:
             improved = self._teacher.target(state, perspective_team, root_target, legal)
             if improved is None:
@@ -745,6 +756,9 @@ def _hybrid_agent(
         leaf_evaluator=leaf,
         continuation_policy=continuation,
         evidence_z=PROD_EVIDENCE_Z,
+        # Too few simulations to overrule the rule of thumb's favourite: where
+        # it has one, the search changes neither the move nor the row recorded.
+        skip_settled_roots=config.iterations < 2 * EVIDENCE_MIN_VISITS,
     )
     return ISMCTSAgent(
         config,

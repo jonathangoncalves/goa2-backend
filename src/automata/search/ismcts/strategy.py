@@ -19,6 +19,7 @@ from ..contracts import ContinuationPolicy, LeafEvaluator, SearchPolicy
 from ..node import Key
 from ..root import RootTarget
 from .engine import (
+    EVIDENCE_MIN_VISITS,
     CutoffObserver,
     SearchResult,
     choose_root_action,
@@ -172,9 +173,21 @@ class ISMCTSStrategy:
         search_runner: SearchRunner | None = None,
         evidence_z: float | None = None,
         root_prior: SearchPolicy | None = None,
+        skip_settled_roots: bool = False,
     ) -> None:
         """``evidence_z``: see ``choose_root_action``; ``None`` plays the
-        search's robust child."""
+        search's robust child. ``skip_settled_roots``: do not simulate a root
+        whose prior has a single favourite, for evidence searches too short to
+        ever overrule it (the hybrid generator's 9 simulations spent ~58% of
+        them there, 07/12); the result then has an unvisited root."""
+        if skip_settled_roots and (
+            evidence_z is None or config.iterations >= 2 * EVIDENCE_MIN_VISITS
+        ):
+            raise ValueError(
+                "skip_settled_roots is only sound for an evidence search with fewer than "
+                f"{2 * EVIDENCE_MIN_VISITS} simulations: a longer one may overrule the favourite"
+            )
+        self._skip_settled_roots = skip_settled_roots
         if _learned(prior) and not (config.root_puct_c or config.puct_c):
             # With no PUCT weight a learned prior only orders expansion and the
             # search ignores it (degrau 2's games of 06-07/12): no caller gets that.
@@ -213,9 +226,11 @@ class ISMCTSStrategy:
             continuation_policy=self._continuation_policy,
             leaf_evaluator=self._leaf_evaluator,
             **({"root_prior": self._root_prior} if self._root_prior is not None else {}),
+            **({"skip_settled_root": True} if self._skip_settled_roots else {}),
         )
         best = result.best_key
-        if self._evidence_z is not None and len(candidates) > 1:
+        # An unvisited root was settled by the prior (skip_settled_roots).
+        if self._evidence_z is not None and len(candidates) > 1 and result.root.visits:
             best = choose_root_action(
                 result.root,
                 candidates,

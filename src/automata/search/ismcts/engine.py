@@ -383,6 +383,7 @@ _EVIDENCE_FLOOR = 0.02
 # once gave each option ~2, and one lucky "hold" overrode the prior (Mrak,
 # game b2b29f57f0ea, 05/12).
 _EVIDENCE_MIN_VISITS = 8
+EVIDENCE_MIN_VISITS = _EVIDENCE_MIN_VISITS
 # Letting a hero die when the prior's favourite is a defense that saves it
 # takes twice the evidence: rollouts barely told the two apart and noise let
 # Tali die with Ancestral Totem in hand (game 4aa7a270ccab, 05/12). NebKher's
@@ -396,6 +397,12 @@ def is_defense(request: object) -> bool:
     """Whether a surfaced request asks for a defense card (or a pass)."""
     kind = getattr(getattr(request, "request_type", None), "value", None)
     return kind in _DEFENSE_REQUESTS
+
+
+def _prior_favourites(legal: Sequence[Key], priors: dict[Key, float]) -> list[Key]:
+    """The actions the prior rates highest; more than one when it has no preference."""
+    top = max(priors.get(key, 0.0) for key in legal)
+    return [key for key in legal if priors.get(key, 0.0) >= top - 1e-9]
 
 
 def choose_root_action(
@@ -429,8 +436,7 @@ def choose_root_action(
         return robust
     # Among actions the prior rates equally it has no preference (taking the
     # first would favour hand order), so the search picks among them.
-    top = max(priors.get(key, 0.0) for key in legal)
-    suggested = max((key for key in legal if priors.get(key, 0.0) >= top - 1e-9), key=rank)
+    suggested = max(_prior_favourites(legal, priors), key=rank)
     kept = root.children.get(suggested)
     if kept is None or kept.visits == 0:
         return robust
@@ -552,7 +558,9 @@ class _Simulator:
         top_step = (
             str(getattr(top_type, "value", top_type))
             if top_type is not None
-            else type(top).__name__ if top is not None else None
+            else type(top).__name__
+            if top is not None
+            else None
         )
         actor = str(self.state.current_actor_id) if self.state.current_actor_id else None
         if actor is None and decision is not None:
@@ -789,8 +797,7 @@ class _Simulator:
         decision = self.advance()
         if decision.is_terminal:
             raise RootMismatchError(
-                f"expected root {target.kind} but game is already over "
-                f"(winner={decision.winner!r})"
+                f"expected root {target.kind} but game is already over (winner={decision.winner!r})"
             )
         validate_root_decision(self.state, self.our_team, target, decision)
         return decision
@@ -1129,7 +1136,9 @@ class _Simulator:
         selection = (
             "SKIP"
             if key is None and request.can_skip
-            else None if key is None else _input_raw_map(request).get(key, key)
+            else None
+            if key is None
+            else _input_raw_map(request).get(key, key)
         )
         return self._advance_stable_turn(
             InputResponse(request_id=request.id, selection=selection),
@@ -2091,8 +2100,15 @@ def search(
     continuation_policy: ContinuationPolicy | Agent | None = None,
     leaf_evaluator: LeafEvaluator | None = None,
     root_prior: SearchPolicy | None = None,
+    skip_settled_root: bool = False,
 ) -> SearchResult:
     """Run ISMCTS anchored to ``root_target`` and return its robust child.
+
+    ``skip_settled_root``: return the prior's favourite without simulating
+    when it is the only one. For callers that play ``choose_root_action`` with
+    fewer than ``2 * _EVIDENCE_MIN_VISITS`` simulations, which can never
+    overrule a favourite, only pick among equally rated ones (ISMCTSStrategy
+    checks that): the simulations would change nothing.
 
     ``root_prior`` scores the root decision only (once, on the real position),
     where a costlier but exact policy is affordable; ``prior`` scores every
@@ -2200,6 +2216,22 @@ def search(
             if root_policy.semantics is ScoreSemantics.PROBABILITIES
             else _normalize_weights(root_weights, list(root_legal))
         )
+
+    if skip_settled_root and root_priors:
+        favourites = _prior_favourites(root_legal, root_priors)
+        if len(favourites) == 1:
+            return SearchResult(
+                root,
+                favourites[0],
+                _root_action_diagnostics(root, root_legal, root_priors),
+                schedule_id=root_plan.schedule_id,
+                effective_leaf_mode=root_plan.effective_leaf_mode,
+                request_type=root_plan.request_type,
+                semantic_role=root_plan.semantic_role,
+                requested_iterations=root_plan.requested_iterations,
+                effective_iterations=0,
+                root_coverage_target=root_plan.root_coverage_target,
+            )
 
     continuation_template = (
         AgentContinuationPolicy(environment_policy)
@@ -2311,6 +2343,7 @@ def search(
 
 
 __all__ = [
+    "EVIDENCE_MIN_VISITS",
     "CutoffObserver",
     "RootActionDiagnostic",
     "RootMismatchError",

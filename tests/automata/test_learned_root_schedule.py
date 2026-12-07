@@ -7,6 +7,8 @@ listed action, so the games were close to random among the net's favourites.
 
 from __future__ import annotations
 
+import pytest
+
 from automata.agents.heuristic_agent import HeuristicAgent
 from automata.decision import DecisionDescriptor
 from automata.runtime.effects import register_all_effects
@@ -116,3 +118,56 @@ def test_a_learned_prior_without_puct_gets_the_root_schedule():
     )
 
     assert strategy._config.root_puct_c == LEARNED_ROOT_PUCT_C
+
+
+class _NoSimulation(HeuristicLeafEvaluator):
+    def evaluate(self, *_args):
+        pytest.fail("a root the prior settled was simulated")
+
+    evaluate_stable_value = evaluate
+
+
+class _NoPreference:
+    def score(self, _context, _state, legal):
+        legal = tuple(legal)
+        return PolicyScores(legal, (1.0,) * len(legal), ScoreSemantics.LOGITS)
+
+
+def _evidence_strategy(prior, leaf, iterations=9):
+    return ISMCTSStrategy(
+        environment_policy=HeuristicAgent(0),
+        config=SearchConfig(iterations=iterations, seed=1, leaf_mode=LeafMode.STABLE_TRANSITION),
+        prior=prior,
+        leaf_evaluator=leaf,
+        continuation_policy=_First(),
+        evidence_z=1.0,
+        skip_settled_roots=True,
+    )
+
+
+def test_a_single_favourite_is_played_without_simulating():
+    # 9 simulations can never overrule the favourite (8 visits each side), so
+    # the hybrid generator spent ~58% of them changing nothing (07/12).
+    state, target, legal = _root()
+
+    result = _evidence_strategy(_LovesTheLast(), _NoSimulation()).select(
+        state, TeamColor.RED, target, legal
+    )
+
+    assert result.selected_candidate == legal[-1]
+    assert result.search_result.root.visits == 0
+
+
+def test_equally_rated_favourites_are_still_searched():
+    state, target, legal = _root()
+
+    result = _evidence_strategy(_NoPreference(), _Tied()).select(
+        state, TeamColor.RED, target, legal
+    )
+
+    assert result.search_result.root.visits == 9
+
+
+def test_skipping_is_refused_when_the_search_could_overrule_the_favourite():
+    with pytest.raises(ValueError, match="may overrule the favourite"):
+        _evidence_strategy(_LovesTheLast(), _Tied(), iterations=16)

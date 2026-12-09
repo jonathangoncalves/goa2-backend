@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v114 · 09/12** — Treino misturado (degrau 1 + 2): d2b-m2 julga melhor que a h3-b (75,3%), mas empata na régua de 9 (25 de 60); a trava não deixa a rede trocar lances nem com 32 simulações, então a régua só mede desempates; tudo pausado até o motor em Rust (→ Onde estamos, Treinos e resultados, Confrontos, Decisões).
 - **v113 · 08/12** — Primeiras redes do degrau 2 pelo hybrid (d2b-a, a2, a3) imitam os lances mas julgam pior que a h3-b: poucas partidas; régua nova com 9 simulações fixas (h3-b: 27 de 60); medições E1 e E1b de onde a rede discordaria da regra de bolso (→ Treinos e resultados, Confrontos, Decisões).
 - **v112 · 07/12** — O hybrid com 9 simulações nunca troca a favorita da regra de bolso, só desempata; a geração pula a busca quando a favorita é única (mesmos lances, busca 2,2× mais rápida); portão 52 de 60 (→ Defeitos achados na geração).
 - **v111 · 07/12** — A busca do degrau 2 ignorava a rede e jogava quase ao acaso; corrigida (`with_learned_root`), com trava, teste e alertas; corrigida fez 52 de 120 contra a regra de bolso, então o degrau 2 passa a ser jogado pelo hybrid (`--hybrid`); partidas d2a e d2a-a fora do treino (→ Defeitos achados na geração, Confrontos, Decisões).
@@ -142,13 +143,12 @@ Uma linha por versão, a mais recente primeiro. O detalhe está na seção indic
 
 ## Onde estamos
 
-**Em 04/12:**
+**Em 09/12: pausado até o motor em Rust (sua decisão).** No Python cada medida custa horas; o trabalho do bot volta quando o motor em Rust estiver pronto.
 
-- **A rede estava cega** (→ O que a rede enxerga). A tradução herdada do fork entregava como "desconhecido" quase tudo sobre as cartas. Isso explica por que, desde 02/12, nem mais partidas, nem treino mais longo, nem rede maior, nem gabarito melhor ensinaram as jogadas, e por que a previsão de quem ganha parou em ~70%.
-- A tradução nova (**tabela v3**) está pronta, e a checagem de cobertura passa com os 32 heróis do jogo.
-- **Degrau 1 gerando desde 12h35** nas duas máquinas (h1). A g6 parou às 11h25 (293 partidas) e a g7 às 12h00 (15 partidas).
-- As ~7.800 partidas gravadas (g0 a g7) não servem para a rede nova. Ficam até a primeira geração nova funcionar e depois são apagadas com o seu ok: 34 GB no PC, 0,4 GB no Mac.
-- O bot ao vivo (servidor 8018) segue híbrido, com a rede `policy-exp-c` na tabela antiga, até uma rede nova vencê-la.
+- **Redes:** a h3-b (degrau 1) é o bot do servidor 8018. A d2b-m2 (degrau 1 + degrau 2 misturados) julga quem ganha melhor (75,3% contra 73,8%), mas não foi promovida: nenhuma régua até agora consegue mostrar se isso vira vitória.
+- **Por quê:** a trava só deixa a busca contrariar a regra de bolso com 8 visitas na favorita e na concorrente e vantagem de 3 erros padrão. Com 9 simulações isso é impossível; com 32 aconteceu 0 vezes em 162 decisões comparáveis (07/12). Na prática os dois lados da arena e a geração jogam a regra de bolso, e a rede só desempata.
+- **Por onde retomar:** o duelo pareado (mesmas cartas ocultas e mesmas sortes para as opções) é o único jeito medido de a rede trocar lances com segurança: no E1b, ~2,8 lances claramente melhores por partida, só nas decisões quase indecisas, a ~42 min a mais por partida no Python. Com simulações baratas, entra na geração e na régua.
+- **Partidas:** d2b encerrada em 2.384 (09/12). As ~7.800 antigas (g0 a g7) não servem para a rede nova e esperam o seu ok para serem apagadas: 34 GB no PC, 0,4 GB no Mac.
 
 **O que já se sabe, medido com a tradução cega:**
 
@@ -623,7 +623,9 @@ Com 1.253 partidas d2b (1.127 no treino, 126 separadas), três ajustes da h3-b, 
 | d2b-a2 | taxa 3e-4 | 0,447 | 70,8% |
 | d2b-a3 | taxa 3e-4, só a nota (sem os lances) | 0,947 | 69,8% |
 
-As três imitam bem os lances do hybrid quando os treinam, e as três julgam pior quem ganha do que a rede de onde partiram. Como a d2b-a3 nem treinou os lances, não são eles que atrapalham: com ~1.100 partidas (um resultado por partida) a rede decora essas partidas e perde parte do que aprendeu nas 12.000 do degrau 1. Nenhuma foi para a arena (regra do dia: só vai quem julgar melhor que a h3-b nas partidas separadas). Próximo: treinar com as partidas do degrau 1 e do degrau 2 misturadas (`runs/scripts/night_mix.sh`).
+As três imitam bem os lances do hybrid quando os treinam, e as três julgam pior quem ganha do que a rede de onde partiram. Como a d2b-a3 nem treinou os lances, não são eles que atrapalham: com ~1.100 partidas (um resultado por partida) a rede decora essas partidas e perde parte do que aprendeu nas 12.000 do degrau 1. Nenhuma foi para a arena (regra do dia: só vai quem julgar melhor que a h3-b nas partidas separadas).
+
+**Misturando os degraus (09/12, `runs/scripts/night_mix.sh`):** mesmas 126 separadas, a partir da h3-b, taxa 3e-4, 4.000 passos, com as partidas do degrau 1 (h3) junto. d2b-m1, com as d2b como estão (13% das partidas), acerta quem ganha em 74,0%; d2b-m2, com as d2b quatro vezes (38%), em 75,3% (erro da probabilidade 0,510 contra 0,530 da h3-b). É a primeira rede do degrau 2 que julga melhor que a de partida: o que faltava era não esquecer o degrau 1. Na régua de 9 simulações ela fez 25 de 60, empate com a h3-b (→ Confrontos).
 
 ### Onde a rede discordaria da regra de bolso (E1 e E1b, 08/12)
 
@@ -658,8 +660,9 @@ Pergunta: se a trava deixasse, quantas vezes a rede trocaria o lance? `runs/scri
 | Busca do degrau 2 com a h3-b (8 simulações, como a geração) contra a **regra de bolso pura** (07/12) | 0 de 18; parado: achado o defeito da busca (→ Defeitos achados na geração) |
 | Busca do degrau 2 **corrigida** contra a **regra de bolso pura**, 60 confrontos (Mac 30 + PC 30) (07/12) | 52 de 120 (43%; faixa 35–52%): não serve de professor |
 | **Régua nova: híbrido com a h3-b, 9 simulações fixas por lance, os mesmos 60 confrontos (08/12, Mac)** | **27 de 60 (45%; faixa 33–58%)**: a marca que as próximas redes precisam bater |
+| Régua de 9 com a d2b-m2 (09/12, Mac) | 25 de 60 (42%; faixa 30–54%): nas mesmas partidas ganhou 12 que a h3-b perdeu e perdeu 14 que ela ganhou, empate |
 
-**Régua nova (08/12):** `gen1_arena --mode hybrid --format 3v3 --pairs 30 --iterations 9 --seconds 600 --first-seed 50000`. Os dois lados fazem 9 simulações por lance, sem relógio: a máquina e a carga deixam de mudar o resultado, e PC e Mac podem dividir as partidas. Com 5 segundos o bot de referência fazia ~9 simulações e o lado da rede menos (cada simulação dela custa ~40% a mais). Nos mesmos 60 confrontos, 22 mudaram de vencedor entre a régua de 5 segundos (35 de 60) e a nova (27 de 60): é o ruído de 60 partidas, e a h3-b joga no nível do bot de referência. Com 9 simulações a trava nunca troca a favorita (precisa de 8 visitas nela e na desafiante), então a régua mede os desempates da rede, como na geração. Confrontos antigos não se comparam com ela.
+**Régua nova (08/12):** `gen1_arena --mode hybrid --format 3v3 --pairs 30 --iterations 9 --seconds 600 --first-seed 50000`. Os dois lados fazem 9 simulações por lance, sem relógio: a máquina e a carga deixam de mudar o resultado, e PC e Mac podem dividir as partidas. Com 5 segundos o bot de referência fazia ~9 simulações e o lado da rede menos (cada simulação dela custa ~40% a mais). Nos mesmos 60 confrontos, 22 mudaram de vencedor entre a régua de 5 segundos (35 de 60) e a nova (27 de 60): é o ruído de 60 partidas, e a h3-b joga no nível do bot de referência. Com 9 simulações a trava nunca troca a favorita (precisa de 8 visitas nela e na desafiante), então a régua mede os desempates da rede, como na geração. Confrontos antigos não se comparam com ela. **Limite (09/12):** por isso a d2b-m2, que julga melhor, empatou com a h3-b. Mais simulações não resolvem: com 32 a trava não trocou a favorita nenhuma vez em 162 decisões comparáveis (07/12), porque simulações não pareadas são ruidosas demais para 3 erros padrão. Uma régua de 32 chegou a ser ligada em 09/12 e foi cancelada antes da primeira partida. A régua só vai enxergar a rede quando a rede puder trocar lances (→ Onde estamos).
 
 Contra o bot de referência, menos onde diz "regra de bolso". Confrontos 3v3 da noite: 30 pares de lados trocados, 14 núcleos, a partir das 19h30 (`runs/scripts/night_arena.sh`); a geração do PC para durante o confronto e volta com 15 núcleos, caindo para 13 às 8h25; o Mac gera a noite toda.
 
@@ -1043,6 +1046,7 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 05/12 | Regra das 6 casas fica (fora da zona de batalha pode ser bloqueio de viagem rápida, como a Silverarrow na praia do adversário); exceção: na própria base, com a luta longe (não na praia colada), sair ganha de habilidade. |
 | 05/12 | Modos de "escolha um" (e feitiço a lançar) avaliados pelo que fazem, como empurrão: 1 em 4 sorteado, para a rede ainda ver o valor de preparar. |
 | 05/12 | Sem "regra da praia": fora da própria base, continua a regra das 6 casas mesmo com a luta na própria praia (morrer para voltar e defender foi boa jogada). |
+| 09/12 | **Tudo pausado até o motor em Rust ficar pronto**: no Python cada medida custa horas. Geração d2b encerrada em 2.384 partidas; a d2b-m2 só vira juíza quando uma régua conseguir mostrar a diferença. |
 | 08/12 | **Tudo medido pela mesma régua**: arena com 9 simulações fixas nos mesmos 30 pares; a h3-b medida primeiro (27 de 60). Mudar a régua, só remedindo a referência nela. |
 | 08/12 | **Treino justo**: primeiro medir onde a rede discordaria da regra de bolso (E1, E1b), você confere os casos mais fortes no visualizador, e só então a geração deixa a rede trocar o lance (com portão antes de gerar em escala). |
 | 08/12 | Rede nova só vai para a arena se julgar quem ganha melhor que a h3-b nas partidas separadas; senão espera mais partidas (~3.000). |

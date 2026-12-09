@@ -9,6 +9,7 @@ O fork do ludoroo veio com três bots que já jogavam e um pipeline de treino qu
 
 Uma linha por versão, a mais recente primeiro. O detalhe está na seção indicada.
 
+- **v113 · 08/12** — Primeiras redes do degrau 2 pelo hybrid (d2b-a, a2, a3) imitam os lances mas julgam pior que a h3-b: poucas partidas; régua nova com 9 simulações fixas (h3-b: 27 de 60); medições E1 e E1b de onde a rede discordaria da regra de bolso (→ Treinos e resultados, Confrontos, Decisões).
 - **v112 · 07/12** — O hybrid com 9 simulações nunca troca a favorita da regra de bolso, só desempata; a geração pula a busca quando a favorita é única (mesmos lances, busca 2,2× mais rápida); portão 52 de 60 (→ Defeitos achados na geração).
 - **v111 · 07/12** — A busca do degrau 2 ignorava a rede e jogava quase ao acaso; corrigida (`with_learned_root`), com trava, teste e alertas; corrigida fez 52 de 120 contra a regra de bolso, então o degrau 2 passa a ser jogado pelo hybrid (`--hybrid`); partidas d2a e d2a-a fora do treino (→ Defeitos achados na geração, Confrontos, Decisões).
 - **v110 · 06/12** — Arena da h3-b: 35 de 60, a primeira rede acima do bot de referência (sem prova ainda); a h3-b é o bot do servidor; correção do Razzle no degrau 2 (→ Confrontos).
@@ -612,6 +613,32 @@ Notas: para g e h, a medida foi em 14 partidas de treino e 5 separadas, e a `pol
 4. Treinar mais (g): igual. Rede maior (h): igual. Gabarito melhor (i): igual ou pior.
 5. Em 04/12, a resposta: a tradução cega (→ O que a rede enxerga).
 
+### Degrau 2 pelo hybrid: com poucas partidas a nota piora (08/12)
+
+Com 1.253 partidas d2b (1.127 no treino, 126 separadas), três ajustes da h3-b, todos de 4.000 passos e conferidos nas mesmas 126:
+
+| Rede | Receita | Erro das jogadas (antes 0,862) | Acerta quem ganha (h3-b: 73,8%) |
+|---|---|---|---|
+| d2b-a | taxa de aprendizado 1e-3 | 0,455 | 69,6% |
+| d2b-a2 | taxa 3e-4 | 0,447 | 70,8% |
+| d2b-a3 | taxa 3e-4, só a nota (sem os lances) | 0,947 | 69,8% |
+
+As três imitam bem os lances do hybrid quando os treinam, e as três julgam pior quem ganha do que a rede de onde partiram. Como a d2b-a3 nem treinou os lances, não são eles que atrapalham: com ~1.100 partidas (um resultado por partida) a rede decora essas partidas e perde parte do que aprendeu nas 12.000 do degrau 1. Nenhuma foi para a arena (regra do dia: só vai quem julgar melhor que a h3-b nas partidas separadas). Próximo: treinar com as partidas do degrau 1 e do degrau 2 misturadas (`runs/scripts/night_mix.sh`).
+
+### Onde a rede discordaria da regra de bolso (E1 e E1b, 08/12)
+
+Pergunta: se a trava deixasse, quantas vezes a rede trocaria o lance? `runs/scripts/duel_probe.py` joga partidas iguais às da geração d2b sem mudar nenhum lance; em cada decisão compara o lance jogado com as duas opções seguintes da regra de bolso, por simulações pareadas (mesmas cartas ocultas e mesmas sortes para as três opções, 2 rodadas jogadas pela regra de bolso, a h3-b julgando no fim). "Clara" = a alternativa ganha por mais de z erros padrão.
+
+| Medição | Decisões | Clara com z ≥ 2 (só por acaso) | Clara com z ≥ 3 (só por acaso) |
+|---|---|---|---|
+| E1: todas as decisões, 8 pares | 2.904 | 7,2% (~7,5%) | 2,1% (~2%) |
+| E1, só onde a regra de bolso está quase indecisa | 276 | 11,6% (~7,5%) | 4,7% (~2%) |
+| E1b: só as quase indecisas, 24 pares | 1.112 | 12,5% (~5,5%) | 6,0% (~0,6%) |
+
+- No geral a rede não discorda além do acaso, e a alternativa vale em média o mesmo que o lance jogado (diferença mediana −0,4 ponto): depois de 2 rodadas da regra de bolso, a h3-b vê as três melhores opções como empate. Com 8 pares só aparecem vantagens de ~12 pontos de chance de vitória para cima.
+- O sinal real está onde a regra de bolso quase não tem preferência (diferença de nota menor que 0,5 entre as duas primeiras, ~10% das decisões): com 24 pares, 6,0% contra 0,6% de acaso, mais em escolher ação e casa. No jogo todo, ~1 decisão em 170.
+- Leitura: deixar a rede trocar o lance mudaria pouco a geração; o limite maior é o juiz, não a trava. Falta o olhar humano nos casos mais fortes (`runs/scripts/e1b_cases.py` lista os casos com link para o visualizador no lance): se a rede acerta, a troca vale só nessas decisões; se erra sempre do mesmo jeito, é ponto cego da rede.
+
 ### Confrontos
 
 | Confronto | Resultado do desafiante |
@@ -630,6 +657,9 @@ Notas: para g e h, a medida foi em 14 partidas de treino e 5 separadas, e a `pol
 | d2a-a, híbrido, 5 s, os mesmos confrontos (07/12) | 19 de 39 (a h3-b fez 23 nas mesmas); parado: treinada com partidas defeituosas |
 | Busca do degrau 2 com a h3-b (8 simulações, como a geração) contra a **regra de bolso pura** (07/12) | 0 de 18; parado: achado o defeito da busca (→ Defeitos achados na geração) |
 | Busca do degrau 2 **corrigida** contra a **regra de bolso pura**, 60 confrontos (Mac 30 + PC 30) (07/12) | 52 de 120 (43%; faixa 35–52%): não serve de professor |
+| **Régua nova: híbrido com a h3-b, 9 simulações fixas por lance, os mesmos 60 confrontos (08/12, Mac)** | **27 de 60 (45%; faixa 33–58%)**: a marca que as próximas redes precisam bater |
+
+**Régua nova (08/12):** `gen1_arena --mode hybrid --format 3v3 --pairs 30 --iterations 9 --seconds 600 --first-seed 50000`. Os dois lados fazem 9 simulações por lance, sem relógio: a máquina e a carga deixam de mudar o resultado, e PC e Mac podem dividir as partidas. Com 5 segundos o bot de referência fazia ~9 simulações e o lado da rede menos (cada simulação dela custa ~40% a mais). Nos mesmos 60 confrontos, 22 mudaram de vencedor entre a régua de 5 segundos (35 de 60) e a nova (27 de 60): é o ruído de 60 partidas, e a h3-b joga no nível do bot de referência. Com 9 simulações a trava nunca troca a favorita (precisa de 8 visitas nela e na desafiante), então a régua mede os desempates da rede, como na geração. Confrontos antigos não se comparam com ela.
 
 Contra o bot de referência, menos onde diz "regra de bolso". Confrontos 3v3 da noite: 30 pares de lados trocados, 14 núcleos, a partir das 19h30 (`runs/scripts/night_arena.sh`); a geração do PC para durante o confronto e volta com 15 núcleos, caindo para 13 às 8h25; o Mac gera a noite toda.
 
@@ -1013,6 +1043,9 @@ Tudo o que você decidiu ou combinou com você, por data.
 | 05/12 | Regra das 6 casas fica (fora da zona de batalha pode ser bloqueio de viagem rápida, como a Silverarrow na praia do adversário); exceção: na própria base, com a luta longe (não na praia colada), sair ganha de habilidade. |
 | 05/12 | Modos de "escolha um" (e feitiço a lançar) avaliados pelo que fazem, como empurrão: 1 em 4 sorteado, para a rede ainda ver o valor de preparar. |
 | 05/12 | Sem "regra da praia": fora da própria base, continua a regra das 6 casas mesmo com a luta na própria praia (morrer para voltar e defender foi boa jogada). |
+| 08/12 | **Tudo medido pela mesma régua**: arena com 9 simulações fixas nos mesmos 30 pares; a h3-b medida primeiro (27 de 60). Mudar a régua, só remedindo a referência nela. |
+| 08/12 | **Treino justo**: primeiro medir onde a rede discordaria da regra de bolso (E1, E1b), você confere os casos mais fortes no visualizador, e só então a geração deixa a rede trocar o lance (com portão antes de gerar em escala). |
+| 08/12 | Rede nova só vai para a arena se julgar quem ganha melhor que a h3-b nas partidas separadas; senão espera mais partidas (~3.000). |
 | 07/12 | **O degrau 2 passa a ser jogado pelo hybrid** (a busca do bot de referência com a rede julgando onde a simulação para), mais lento (~1.000 partidas por dia) e mais forte; a busca guiada pela rede, corrigida, ficou abaixo da regra de bolso (52 de 120). **Portão antes de gerar em escala:** o novo gerador joga contra a regra de bolso pura e precisa de pelo menos 30 de 60; o portão roda no Mac enquanto o PC já gera. Próximo treino com ~1.000 partidas, o ideal é ~3.000. |
 | 06/12 | **Onde parar (perto ou longe do inimigo) fica para o aprendizado**, não para a regra de bolso: varia de herói para herói e é das partes mais difíceis do jogo. A proposta de contar o perigo do turno seguinte em todos os heróis foi descartada; a busca com a rede (degrau 2) aprende isso pelos resultados. |
 | 05/12 | **Toda escolha do jogo é estratégia**, até o draft: nenhuma escolha que um jogador faria fica fora do bot nem do aprendizado. Pode-se medir se ela pesa no que estamos fazendo, mas não ignorá-la. Fora hoje, a tratar: o upgrade (a busca não ramifica, a rede não aprende, a geração sorteia). Já ponderadas: a risada do NebKher fica automática (quem escolhe a habilidade ri; o sim/não é só sabor); o draft não entra no treino (não interfere nele; as partidas podem ajudar você no pick e ban). |

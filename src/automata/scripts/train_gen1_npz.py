@@ -236,7 +236,10 @@ def _losses(
             row_weights=weights,
             entropy_weight=entropy_weight,
         )
-        return loss.total, float(loss.cross_entropy.detach()), None, None
+        # Top-1: the network's favourite legal candidate is the target's favourite.
+        logits = output.policy_logits.detach().masked_fill(~batch.candidates.mask, float("-inf"))
+        correct = int((logits.argmax(1) == target.argmax(1)).sum())
+        return loss.total, float(loss.cross_entropy.detach()), correct, None
     aux = arrays.pop("aux", None)
     batch = value_batch(arrays, value_schema, device)
     output, state = model.forward_stable_value_with_state(batch)
@@ -320,7 +323,7 @@ def _steps_prepared(batches, merge_size, winners, pool, procs, depth):
 def _evaluate(model, chunks, winners, device, schemas, pool, aux_head=None) -> dict[str, float]:
     model.eval()
     sums = {"policy": [0.0, 0], "value": [0.0, 0], "aux": [0.0, 0]}
-    correct = total = 0
+    correct = {"policy": 0, "value": 0}
     for head, arrays, targets in _prefetched(chunks, winners, pool):
         _, value, right, aux = _losses(
             model, head, arrays, targets, device, schemas, 0.0, aux_head=aux_head
@@ -331,14 +334,13 @@ def _evaluate(model, chunks, winners, device, schemas, pool, aux_head=None) -> d
         rows = len(targets)
         sums[head][0] += value * rows
         sums[head][1] += rows
-        if right is not None:
-            correct += right
-            total += rows
+        correct[head] += right
     model.train()
     result = {
         "policy_ce": sums["policy"][0] / max(1, int(sums["policy"][1])),
+        "policy_top1": correct["policy"] / max(1, int(sums["policy"][1])),
         "value_bce": sums["value"][0] / max(1, int(sums["value"][1])),
-        "value_accuracy": correct / max(1, total),
+        "value_accuracy": correct["value"] / max(1, int(sums["value"][1])),
     }
     if sums["aux"][1]:
         result["aux_loss"] = sums["aux"][0] / sums["aux"][1]
@@ -414,7 +416,20 @@ def main() -> None:
         help="prepare the next steps' batches in this many processes (0 = threads, as before);"
         " run precompute_aux_npz on the data first, or each process caches aux targets per game",
     )
+    parser.add_argument(
+        "--human",
+        type=Path,
+        help="npz root of human games (train/, validation/): its held out is measured before and after",
+    )
+    parser.add_argument(
+        "--human-chunks",
+        type=int,
+        default=0,
+        help="of each step's --chunks-per-step, this many come from --human's train games (cycled)",
+    )
     args = parser.parse_args()
+    if args.human_chunks and not args.human:
+        raise SystemExit("--human-chunks needs --human")
     if args.out.exists():
         raise SystemExit(f"{args.out} already exists")
     from automata.runtime.effects import register_all_effects
@@ -484,7 +499,12 @@ def main() -> None:
         "held_out": [str(g.directory) for g in held_out],
     }
     train = train[:: args.train_every]
-    winners = {game.directory: str(game.meta["winner"]) for game in (*train, *held_out)}
+    human_train = list(iter_games(args.human / "train")) if args.human else []
+    human_held_out = list(iter_games(args.human / "validation")) if args.human else []
+    winners = {
+        game.directory: str(game.meta["winner"])
+        for game in (*train, *held_out, *human_train, *human_held_out)
+    }
     train_chunks = _chunks(train, policy_teacher_only=args.policy_teacher_only)
     rng = random.Random(args.seed)
     eval_chunks = _chunks(held_out, policy_teacher_only=args.policy_teacher_only)
@@ -498,21 +518,35 @@ def main() -> None:
     pool = ThreadPoolExecutor(8)
     before = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out before: {json.dumps(before)}", flush=True)
+    human_eval_chunks = _chunks(human_held_out)
+    human_before = (
+        _evaluate(model, human_eval_chunks, winners, args.device, schemas, pool, aux_head)
+        if human_eval_chunks
+        else None
+    )
+    if human_before is not None:
+        print(
+            f"human held out ({len(human_held_out)} games) before: {json.dumps(human_before)}",
+            flush=True,
+        )
     started = time.perf_counter()
     running = {"policy": [], "value": []}  # type: dict[str, list[float]]
     # With --policy-share, policy and value chunks are drawn from their own
     # cycling lists: teacher policy rows are few next to the value rows.
+    bot_chunks = args.chunks_per_step - args.human_chunks
     pools = (
-        {"all": (list(train_chunks), args.chunks_per_step)}
+        {"all": (list(train_chunks), bot_chunks)}
         if args.policy_share is None
         else {
             head: ([c for c in train_chunks if c[0] == head], k)
             for head, k in (
-                ("policy", round(args.policy_share * args.chunks_per_step)),
-                ("value", args.chunks_per_step - round(args.policy_share * args.chunks_per_step)),
+                ("policy", round(args.policy_share * bot_chunks)),
+                ("value", bot_chunks - round(args.policy_share * bot_chunks)),
             )
         }
     )
+    if args.human_chunks:
+        pools["human"] = (_chunks(human_train), args.human_chunks)
     queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
     _POLICY["temper"] = args.policy_temper  # training targets only; held out stays as recorded
 
@@ -581,6 +615,13 @@ def main() -> None:
     _POLICY["temper"] = 1.0
     after = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out after: {json.dumps(after)}", flush=True)
+    human_after = (
+        _evaluate(model, human_eval_chunks, winners, args.device, schemas, pool, aux_head)
+        if human_eval_chunks
+        else None
+    )
+    if human_after is not None:
+        print(f"human held out after: {json.dumps(human_after)}", flush=True)
 
     model.to("cpu")
     revision, dirty = _source_identity()
@@ -603,6 +644,10 @@ def main() -> None:
             "chunks_per_step": args.chunks_per_step,
             "held_out_before": before,
             "held_out_after": after,
+            "human": str(args.human) if args.human else None,
+            "human_chunks": args.human_chunks,
+            "human_held_out_before": human_before,
+            "human_held_out_after": human_after,
             "source_revision": revision,
             "dirty_tree_hash": dirty,
         },

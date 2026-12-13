@@ -14,8 +14,10 @@ Example:
 from __future__ import annotations
 
 import argparse
+import collections
 import functools
 import json
+import multiprocessing
 import random
 import time
 from collections.abc import Iterator
@@ -134,6 +136,21 @@ def _aux_targets(game_dir: Path) -> tuple[np.ndarray, ...]:
     return tuple(np.split(out, np.cumsum(sizes)[:-1]))
 
 
+# precompute_aux_npz writes every value chunk's `_aux_targets` here, once per game, with the names
+# and scale they were computed for. Loader processes then read one small file per value chunk
+# instead of all the game's value chunks plus a per-process cache of every game seen (19 GB).
+AUX_FILE = "aux-targets.npz"
+
+
+def _aux_for(game_dir: Path, index: int) -> np.ndarray:
+    path = game_dir / AUX_FILE
+    if path.exists():
+        with np.load(path) as z:
+            if tuple(z["names"]) == AUX_NAMES and np.array_equal(z["scale"], AUX_SCALE):
+                return z[f"chunk_{index}"]
+    return _aux_targets(game_dir)[index]
+
+
 def _chunks(games: list[NpzGame], *, policy_teacher_only: bool = False) -> list[_Chunk]:
     out: list[_Chunk] = []
     for game in games:
@@ -163,7 +180,7 @@ def _load(chunk: _Chunk, winners: dict[Path, str]) -> tuple[str, dict[str, np.nd
         return head, arrays, targets
     red = arrays.pop("red")
     if _AUX["on"]:
-        arrays["aux"] = _aux_targets(path.parent)[int(path.stem.split("-")[1])]
+        arrays["aux"] = _aux_for(path.parent, int(path.stem.split("-")[1]))
     return head, arrays, np.where(red == (winners[path.parent] == "RED"), 1.0, -1.0)
 
 
@@ -252,6 +269,51 @@ def _prefetched(
         if index + 8 < len(chunks):
             futures.append(pool.submit(_load, chunks[index + 8], winners))
         yield futures[index].result()
+
+
+def _grouped(loaded, merge_size: int) -> list[tuple[str, int, list[tuple[Any, ...]]]]:
+    """One step's loaded chunks as merged batches per head: (head, chunks, [merged, ...])."""
+    out = []
+    for head in ("policy", "value"):
+        group = [chunk for chunk in loaded if chunk[0] == head]
+        if group:
+            size = merge_size or len(group)
+            out.append(
+                (
+                    head,
+                    len(group),
+                    [_merge(group[at : at + size]) for at in range(0, len(group), size)],
+                )
+            )
+    return out
+
+
+def _worker_init(temper: float, aux_on: bool) -> None:
+    _POLICY["temper"] = temper
+    _AUX["on"] = aux_on
+
+
+def _prepare(chunks: list[_Chunk], winners: dict[Path, str], merge_size: int):
+    """A loader process's job: one step's chunks, loaded and merged."""
+    return _grouped([_load(chunk, winners) for chunk in chunks], merge_size)
+
+
+def _steps_prepared(batches, merge_size, winners, pool, procs, depth):
+    """Each step's merged batches, in order. With loader processes (--loader-procs) the next
+    ``depth`` steps are prepared while the GPU trains: same batches, same order, so the same
+    run. Training was bound by preparing batches on one CPU (0.49 of 0.67 s/step, 13/12)."""
+    if procs is None:
+        for chunks in batches:
+            yield _grouped(list(_prefetched(chunks, winners, pool)), merge_size)
+        return
+    window: collections.deque = collections.deque()
+    for chunks in batches:
+        mine = {path.parent: winners[path.parent] for _, path in chunks}
+        window.append(procs.apply_async(_prepare, (chunks, mine, merge_size)))
+        if len(window) >= depth:
+            yield window.popleft().get()
+    while window:
+        yield window.popleft().get()
 
 
 @torch.no_grad()
@@ -345,6 +407,13 @@ def main() -> None:
         type=Path,
         help="split.json of an earlier run: train on its games, measure on its held out",
     )
+    parser.add_argument(
+        "--loader-procs",
+        type=int,
+        default=0,
+        help="prepare the next steps' batches in this many processes (0 = threads, as before);"
+        " run precompute_aux_npz on the data first, or each process caches aux targets per game",
+    )
     args = parser.parse_args()
     if args.out.exists():
         raise SystemExit(f"{args.out} already exists")
@@ -352,6 +421,14 @@ def main() -> None:
 
     # Every hero module, test fixtures included: the canonical Gen1 scope counts them.
     register_all_effects()
+    # Forked before CUDA starts: the loader processes only read and merge numpy arrays.
+    procs = (
+        multiprocessing.get_context("fork").Pool(
+            args.loader_procs, _worker_init, (args.policy_temper, args.aux_weight > 0)
+        )
+        if args.loader_procs
+        else None
+    )
 
     config = NativeTrainerConfig(
         seed=args.seed,
@@ -383,6 +460,9 @@ def main() -> None:
     if args.aux_weight > 0:
         _AUX["on"] = True
         width = args.state_width
+        # Seeded: torch's global seed differs per process (13/12), so the head started differently
+        # every run and the same command never trained the same network twice.
+        torch.manual_seed(args.seed)
         aux_head = torch.nn.Sequential(
             torch.nn.Linear(width, width), torch.nn.ReLU(), torch.nn.Linear(width, len(AUX_NAMES))
         ).to(args.device)
@@ -437,29 +517,31 @@ def main() -> None:
     queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
     _POLICY["temper"] = args.policy_temper  # training targets only; held out stays as recorded
 
-    for step in range(1, args.steps + 1):
-        batch_chunks = []
-        for name, (chunks, k) in pools.items():
-            if k and len(queues[name]) < k:
-                more = list(chunks)
-                rng.shuffle(more)
-                queues[name].extend(more)
-            batch_chunks += queues[name][:k]
-            queues[name] = queues[name][k:]
-        loaded = list(_prefetched(batch_chunks, winners, pool))
+    def batches() -> Iterator[list[_Chunk]]:
+        for _ in range(args.steps):
+            batch_chunks = []
+            for name, (chunks, k) in pools.items():
+                if k and len(queues[name]) < k:
+                    more = list(chunks)
+                    rng.shuffle(more)
+                    queues[name].extend(more)
+                batch_chunks += queues[name][:k]
+                queues[name] = queues[name][k:]
+            yield batch_chunks
+
+    # ponytail: fixed lookahead of two steps per process (~20 MB each in flight)
+    prepared = _steps_prepared(
+        batches(), args.merge_chunks, winners, pool, procs, 2 * args.loader_procs
+    )
+    for step, groups in enumerate(prepared, start=1):
         optimizer.zero_grad(set_to_none=True)
-        for head in ("policy", "value"):
-            group = [chunk for chunk in loaded if chunk[0] == head]
-            if not group:
-                continue
+        for head, chunk_count, merged in groups:
             weight = args.policy_weight if head == "policy" else 1.0
             # The loss is a sum of chunk losses, so forwarding the group in parts
-            # (a wider network may not fit it in GPU memory at once) and adding
-            # their gradients gives the same step.
-            size = args.merge_chunks or len(group)
+            # (--merge-chunks: a wider network may not fit it in GPU memory at once)
+            # and adding their gradients gives the same step.
             value_sum, aux_sum = 0.0, None
-            for start in range(0, len(group), size):
-                arrays, targets, row_weights, aux_weights = _merge(group[start : start + size])
+            for arrays, targets, row_weights, aux_weights in merged:
                 loss, value, _, aux = _losses(
                     model,
                     head,
@@ -473,14 +555,14 @@ def main() -> None:
                     row_weights=row_weights,
                     aux_weights=aux_weights,
                 )
-                (weight * loss / len(batch_chunks)).backward()
+                (weight * loss / sum(count for _, count, _ in groups)).backward()
                 value_sum += value
                 if aux is not None:
                     aux_sum = (aux_sum or 0.0) + aux
             # Logged per chunk, as before the merge: the mean of the chunk losses.
-            running[head].append(value_sum / len(group))
+            running[head].append(value_sum / chunk_count)
             if aux_sum is not None:
-                running.setdefault("aux", []).append(aux_sum / len(group))
+                running.setdefault("aux", []).append(aux_sum / chunk_count)
         torch.nn.utils.clip_grad_norm_(trained, config.max_gradient_norm)
         optimizer.step()
         if step % 100 == 0 or step == args.steps:
@@ -494,6 +576,8 @@ def main() -> None:
                 + f"({(time.perf_counter() - started) / step:.2f} s/step)",
                 flush=True,
             )
+    if procs is not None:
+        procs.terminate()
     _POLICY["temper"] = 1.0
     after = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out after: {json.dumps(after)}", flush=True)

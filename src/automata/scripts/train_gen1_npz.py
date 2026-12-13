@@ -495,7 +495,6 @@ def main() -> None:
         f"device {args.device}",
         flush=True,
     )
-
     pool = ThreadPoolExecutor(8)
     before = _evaluate(model, eval_chunks, winners, args.device, schemas, pool, aux_head)
     print(f"held out before: {json.dumps(before)}", flush=True)
@@ -529,9 +528,10 @@ def main() -> None:
                 queues[name] = queues[name][k:]
             yield batch_chunks
 
-    # ponytail: fixed lookahead of two steps per process (~20 MB each in flight)
+    # One step per process plus the one training: a step is ~100 MB, twice that while it crosses
+    # between processes (16 ahead held 8.5 GB in the main process, 13/12).
     prepared = _steps_prepared(
-        batches(), args.merge_chunks, winners, pool, procs, 2 * args.loader_procs
+        batches(), args.merge_chunks, winners, pool, procs, args.loader_procs + 1
     )
     for step, groups in enumerate(prepared, start=1):
         optimizer.zero_grad(set_to_none=True)

@@ -328,6 +328,9 @@ class NpzGame:
     def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory)
         self.meta = json.loads((self.directory / "meta.json").read_text())
+        # The move log (~52 of 72 KB) is for replays, not training: kept, 49,000 games held ~20 GB
+        # that freeing later never gave back, scattered among live objects (13/12).
+        self.meta.pop("moves", None)
         if self.meta.get("format") != FORMAT:
             raise ValueError(f"{self.directory}: not a {FORMAT} game")
         self.decision_schema = TensorFeatureSchema.current()

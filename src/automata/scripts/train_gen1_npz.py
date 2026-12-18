@@ -77,6 +77,7 @@ _KIND_REQUESTS = {
     "action": ("CHOOSE_ACTION",),
     "target": ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "CHOOSE_ACTOR"),
     "card": ("SELECT_CARD", "SELECT_CARD_OR_PASS"),
+    "upgrade": ("UPGRADE_CHOICE", "UPGRADE_PHASE"),
 }
 
 
@@ -99,7 +100,7 @@ def _decision_columns() -> tuple[int, dict[str, int], int, int]:
 
 
 def kind_mask(arrays: dict[str, np.ndarray], kinds: tuple[str, ...]) -> np.ndarray:
-    """Rows of a policy chunk whose decision is one of ``kinds`` (hex, action, target, card)."""
+    """Rows of a policy chunk whose decision is one of ``kinds`` (hex, action, target, card, upgrade)."""
     kind_col, request_ids, request_col, planning = _decision_columns()
     table = arrays["d/categorical"][:, 0, :]
     requests = table[:, request_col]

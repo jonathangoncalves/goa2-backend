@@ -44,6 +44,14 @@ def test_a_request_kind_is_found_by_name_in_the_schema(tmp_path: Path) -> None:
     assert kind_mask(arrays, ("action", "target")).tolist() == [False, True, False, True]
 
 
+def test_the_upgrade_kind_is_the_upgrade_request_alone(tmp_path: Path) -> None:
+    path = tmp_path / "policy-00000.npz"
+    _chunk(path, ["SELECT_CARD", "UPGRADE_CHOICE", "SELECT_HEX"], None)
+    with np.load(path) as z:
+        arrays = dict(z)
+    assert kind_mask(arrays, ("upgrade",)).tolist() == [False, True, False]
+
+
 def test_the_mix_changes_only_the_rows_of_its_kinds_that_have_a_prior(tmp_path: Path) -> None:
     path = tmp_path / "policy-00000.npz"
     prior = np.asarray([[0.2, 0.3, 0.5], [0.2, 0.3, 0.5], [0.0, 0.0, 0.0]])

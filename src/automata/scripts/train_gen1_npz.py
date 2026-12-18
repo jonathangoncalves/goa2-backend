@@ -60,7 +60,56 @@ AUX_NAMES = (
 )
 AUX_SCALE = np.asarray([1.0, 1.0, 4.0, 4.0, 2.0, 2.0, 0.5], dtype=np.float32)  # ~unit spread
 _AUX = {"on": False}
-_POLICY = {"temper": 1.0}  # targets ** temper, renormalized (sharper or flatter)
+_POLICY: dict[str, Any] = {
+    "temper": 1.0,  # targets ** temper, renormalized (sharper or flatter)
+    # --prior-mix: rows of these kinds train on (1 - mix) * visits + mix * the root's prior.
+    "mix": 0.0,
+    "mix_kinds": (),
+    # --drop-policy-kinds from --drop-policy-from: policy rows of these kinds under these roots' train/ get no target.
+    "drop_kinds": (),
+    "drop_roots": (),
+}
+
+# What a request kind is, by the request types of the decision context (`ReqKind::wire_name` in the Rust
+# generator). `card` also takes the planning decisions (decision kind CARD).
+_KIND_REQUESTS = {
+    "hex": ("SELECT_HEX", "CHOOSE_RESPAWN_HEX"),
+    "action": ("CHOOSE_ACTION",),
+    "target": ("SELECT_UNIT", "SELECT_UNIT_OR_TOKEN", "CHOOSE_ACTOR"),
+    "card": ("SELECT_CARD", "SELECT_CARD_OR_PASS"),
+}
+
+
+@functools.cache
+def _decision_columns() -> tuple[int, dict[str, int], int, int]:
+    """Columns of ``decision_kind`` and ``input_request_type`` in the decision context's categorical table, and
+    the vocabulary index of each request type and of the planning kind CARD, by name from the schema."""
+    from automata.models.shared_encoder.schema import TensorFeatureSchema
+
+    context = TensorFeatureSchema.current().decision_context
+    sources = [f.source for f in context.categorical]
+    request = context.categorical[sources.index("input_request_type")]
+    kind = context.categorical[sources.index("decision_kind")]
+    return (
+        sources.index("decision_kind"),
+        {name: index for name, index in request.index_of.items()},
+        sources.index("input_request_type"),
+        kind.index_of["CARD"],
+    )
+
+
+def kind_mask(arrays: dict[str, np.ndarray], kinds: tuple[str, ...]) -> np.ndarray:
+    """Rows of a policy chunk whose decision is one of ``kinds`` (hex, action, target, card)."""
+    kind_col, request_ids, request_col, planning = _decision_columns()
+    table = arrays["d/categorical"][:, 0, :]
+    requests = table[:, request_col]
+    mask = np.zeros(len(table), dtype=bool)
+    for name in kinds:
+        ids = [request_ids[r] for r in _KIND_REQUESTS[name] if r in request_ids]
+        mask |= np.isin(requests, ids)
+        if name == "card":
+            mask |= table[:, kind_col] == planning
+    return mask
 
 
 @functools.cache
@@ -174,6 +223,20 @@ def _load(chunk: _Chunk, winners: dict[Path, str]) -> tuple[str, dict[str, np.nd
     arrays = dict(np.load(path))
     if head == "policy":
         targets = arrays.pop("policy_targets")
+        # Always taken out, so chunks with and without the generator's prior stack alike.
+        prior = arrays.pop("policy_prior", None)
+        if _POLICY["mix"] > 0.0 and _POLICY["mix_kinds"] and prior is not None:
+            # Rows with no recorded prior (an upgrade's, a human's) stay as they were.
+            rows = kind_mask(arrays, _POLICY["mix_kinds"]) & (prior.sum(axis=1) > 0)
+            mix = _POLICY["mix"]
+            targets = targets.copy()
+            targets[rows] = (1.0 - mix) * targets[rows] + mix * prior[rows]
+        if _POLICY["drop_kinds"] and any(
+            str(path).startswith(root) for root in _POLICY["drop_roots"]
+        ):
+            # No target, no gradient: the row keeps its tokens (its place in the chunk) but teaches nothing.
+            targets = targets.copy()
+            targets[kind_mask(arrays, _POLICY["drop_kinds"])] = 0.0
         if _POLICY["temper"] != 1.0:
             targets = targets ** _POLICY["temper"]
             targets = targets / np.maximum(targets.sum(axis=1, keepdims=True), 1e-12)
@@ -291,8 +354,9 @@ def _grouped(loaded, merge_size: int) -> list[tuple[str, int, list[tuple[Any, ..
     return out
 
 
-def _worker_init(temper: float, aux_on: bool) -> None:
+def _worker_init(temper: float, aux_on: bool, options: dict[str, Any] | None = None) -> None:
     _POLICY["temper"] = temper
+    _POLICY.update(options or {})
     _AUX["on"] = aux_on
 
 
@@ -427,7 +491,47 @@ def main() -> None:
         default=0,
         help="of each step's --chunks-per-step, this many come from --human's train games (cycled)",
     )
+    parser.add_argument(
+        "--prior-mix",
+        type=float,
+        default=0.0,
+        help="W in [0, 1]: rows of --prior-mix-kinds train on (1 - W) * the search's visits + W * the root's prior,"
+        " read from the policy_prior array that gerar --record-prior and live_league --record-prior write;"
+        " chunks without it, and rows with none, are unchanged",
+    )
+    parser.add_argument(
+        "--prior-mix-kinds",
+        nargs="+",
+        default=["hex"],
+        choices=sorted(_KIND_REQUESTS),
+        help="the decision kinds --prior-mix applies to (default: hex)",
+    )
+    parser.add_argument(
+        "--drop-policy-kinds",
+        nargs="+",
+        default=[],
+        choices=sorted(_KIND_REQUESTS),
+        help="policy rows of these kinds get no target (no gradient) in the train/ games of --drop-policy-from;"
+        " their other policy rows and all their value rows train as before",
+    )
+    parser.add_argument(
+        "--drop-policy-from",
+        type=Path,
+        nargs="+",
+        default=[],
+        help="roots (as in --data) whose train/ games --drop-policy-kinds applies to, e.g. round E's",
+    )
     args = parser.parse_args()
+    if not 0.0 <= args.prior_mix <= 1.0:
+        raise SystemExit("--prior-mix is a weight from 0 to 1")
+    if bool(args.drop_policy_kinds) != bool(args.drop_policy_from):
+        raise SystemExit("--drop-policy-kinds and --drop-policy-from go together")
+    policy_options = {
+        "mix": args.prior_mix,
+        "mix_kinds": tuple(args.prior_mix_kinds),
+        "drop_kinds": tuple(args.drop_policy_kinds),
+        "drop_roots": tuple(f"{root.resolve()}/train/" for root in args.drop_policy_from),
+    }
     if args.human_chunks and not args.human:
         raise SystemExit("--human-chunks needs --human")
     if args.out.exists():
@@ -439,7 +543,9 @@ def main() -> None:
     # Forked before CUDA starts: the loader processes only read and merge numpy arrays.
     procs = (
         multiprocessing.get_context("fork").Pool(
-            args.loader_procs, _worker_init, (args.policy_temper, args.aux_weight > 0)
+            args.loader_procs,
+            _worker_init,
+            (args.policy_temper, args.aux_weight > 0, policy_options),
         )
         if args.loader_procs
         else None
@@ -549,6 +655,7 @@ def main() -> None:
         pools["human"] = (_chunks(human_train), args.human_chunks)
     queues: dict[str, list[_Chunk]] = {name: [] for name in pools}
     _POLICY["temper"] = args.policy_temper  # training targets only; held out stays as recorded
+    _POLICY.update(policy_options)  # the same: the mix and the dropped rows are for training
 
     def batches() -> Iterator[list[_Chunk]]:
         for _ in range(args.steps):
